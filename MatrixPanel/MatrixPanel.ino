@@ -873,6 +873,7 @@ void fxBounce() {
       b.vy += 34 * h, b.x += b.vx * h, b.y += b.vy * h;
       if (b.x < b.r) b.x = b.r, b.vx = fabsf(b.vx), b.squash = max(b.squash, 0.3f);
       if (b.x > W - b.r) b.x = W - b.r, b.vx = -fabsf(b.vx), b.squash = max(b.squash, 0.3f);
+      if (b.y < b.r - 1) b.y = b.r - 1, b.vy = fabsf(b.vy) * 0.7f;  // a soft ceiling keeps them in view
       if (b.y > FLOOR - b.r) {
         float hit = b.vy;
         b.y = FLOOR - b.r, b.vy = -b.vy * 0.84f;
@@ -904,6 +905,12 @@ void fxBounce() {
           bSpray(a.x + nx * a.r, a.y + ny * a.r, lerpColor(a.c, b.c, 0.5f), 3, 0.5f, 0);
         }
       }
+  }
+  // Safety: if a ball's numbers ever go bad, put it back in play.
+  for (auto &b : balls) {
+    if (!isfinite(b.x) || !isfinite(b.y) || !isfinite(b.vx) || !isfinite(b.vy)) b.x = 8, b.y = 4, b.vx = 3, b.vy = 0;
+    b.x = constrain(b.x, b.r, W - b.r), b.y = constrain(b.y, -4.0f, FLOOR - b.r);
+    b.vx = constrain(b.vx, -30.0f, 30.0f), b.vy = constrain(b.vy, -40.0f, 40.0f);
   }
   // Remember where each ball has been, for its trail.
   static float histT = 0;
@@ -939,6 +946,7 @@ void fxBounce() {
     if (s.life <= 0) continue;
     s.vy += 30 * dt, s.x += s.vx * dt, s.y += s.vy * dt, s.life -= dt * 1.8f;
     if (s.y > FLOOR - 0.2f && s.vy > 0) s.y = FLOOR - 0.2f, s.vy *= -0.4f, s.vx *= 0.7f;
+    if (!isfinite(s.x) || !isfinite(s.y) || s.x < -2 || s.x > W + 2) s.life = 0;
     if (s.life > 0) addAA(s.x - 0.5f, s.y - 0.5f, bScale(lerpColor(s.c, 0xFFFFFF, 0.35f), s.life * 0.8f));
   }
   // The balls: shaded spheres lit from the top left, with a bright highlight.
@@ -946,8 +954,10 @@ void fxBounce() {
     b.squash = max(0.0f, b.squash - dt * 4.5f);
     float s = b.squash * 0.45f, rx = b.r * (1 + s), ry = b.r * (1 - s);
     float cy = b.y + (b.y > FLOOR - b.r - 0.3f ? b.r - ry : 0);  // squash down onto the floor
-    for (int y = (int)floorf(cy - ry - 1); y <= (int)(cy + ry + 1); y++)
-      for (int x = (int)floorf(b.x - rx - 1); x <= (int)(b.x + rx + 1); x++) {
+    int y0 = max(0, (int)floorf(cy - ry - 1)), y1 = min(H - 1, (int)(cy + ry + 1));
+    int x0 = max(0, (int)floorf(b.x - rx - 1)), x1 = min(W - 1, (int)(b.x + rx + 1));
+    for (int y = y0; y <= y1; y++)
+      for (int x = x0; x <= x1; x++) {
         float dx = (x + 0.5f - b.x) / rx, dy = (y + 0.5f - cy) / ry, d = sqrtf(dx * dx + dy * dy);
         float cov = bClamp((1 - d) * min(rx, ry) + 0.5f);
         if (cov <= 0) continue;
@@ -982,7 +992,7 @@ void fxBounce() {
         }
   for (auto &b : balls) {
     float lift = bClamp((FLOOR - b.r - b.y) / 11), w = b.r * (1.3f - lift * 0.5f), a = 0.6f * (1 - lift * 0.8f);
-    for (int x = (int)floorf(b.x - w - 1); x <= (int)(b.x + w + 1); x++)
+    for (int x = max(0, (int)floorf(b.x - w - 1)); x <= min(W - 1, (int)(b.x + w + 1)); x++)
       bBlend(x, FLOOR, 0x000000, a * bClamp(w - fabsf(x + 0.5f - b.x) + 0.5f));
   }
   gammaAll();
@@ -1908,6 +1918,7 @@ void setup() {
   setupServer();
   lastFrame = lastCycle = millis();
   if (cfg.autoCycle) nextItem();
+  enableLoopWDT();  // if anything ever hangs, restart instead of freezing
 }
 
 void loop() {
@@ -1939,6 +1950,7 @@ void loop() {
   bool midway = (cfg.mode == MODE_TEXT && !textPassDone) || (cfg.mode == MODE_EFFECT && isStory(cfg.effect) && !storyDone);
   if (cfg.autoCycle && now - lastCycle > cfg.cycleSecs * 1000UL && !midway) nextItem();
   if (cfg.mode != lastMode || cfg.effect != lastEffect || (cfg.mode == MODE_IMAGE && cfg.slot != lastSlot)) {
+    Serial.printf("[fx] mode %d effect %d\n", cfg.mode, cfg.effect);
     if (lastMode != 255) startTransition(now);
     resetEffect();
     lastMode = cfg.mode;
