@@ -828,29 +828,164 @@ void fxRain() {
   }
 }
 
-struct Ball { float x, y, vx, vy; uint16_t hue; } balls[4];
-void fxBounce() {
-  if (fxFresh)
-    for (int i = 0; i < 4; i++) {
-      float vx = rnd(2.5f, 6) * (i & 1 ? -1 : 1);
-      balls[i] = {rnd(1, 13), rnd(0, 6), vx, 0, (uint16_t)(i * 16384)};
-    }
-  fadeAll(120, 120, 120);
-  float dt = sdt();
-  for (auto &b : balls) {
-    b.vy += 35 * dt;
-    b.x += b.vx * dt;
-    b.y += b.vy * dt;
-    if (b.x < 0) b.x = 0, b.vx = -b.vx;
-    if (b.x > W - 2) b.x = W - 2, b.vx = -b.vx;
-    if (b.y > H - 2) {
-      b.y = H - 2;
-      b.vy = -b.vy * 0.85f;
-      if (fabsf(b.vy) < 6) b.vy = -rnd(16, 22);  // keep them bouncing
-    }
-    uint32_t c = hsv(b.hue);
-    for (int i = 0; i < 4; i++) setPx(b.x + (i & 1), b.y + (i >> 1), c);
+// ---- Bounce: shiny balls bounce around a little room. They squash when they
+// land, knock into each other, kick up sparks, cast shadows and reflect in the
+// glossy floor ----------------------------------------------------------------
+void gammaAll();
+struct Ball { float x, y, vx, vy, r, squash, hit; uint32_t c; float hx[6], hy[6]; } balls[4];
+struct BSpark { float x, y, vx, vy, life; uint32_t c; } bSparks[28];
+void bSpray(float x, float y, uint32_t c, int n, float up, int side) {
+  for (auto &s : bSparks) {
+    if (s.life > 0) continue;
+    float a = side < 0 ? rnd(-PI * 0.95f, -PI * 0.65f) : side > 0 ? rnd(-PI * 0.35f, -PI * 0.05f) : rnd(-PI * 0.95f, -PI * 0.05f);
+    float v = rnd(3, 9) * up;
+    s = {x, y, cosf(a) * v, sinf(a) * v, 1, c};
+    if (--n <= 0) break;
   }
+}
+static void bBlend(int x, int y, uint32_t c, float a) {
+  if (x < 0 || y < 0 || x >= W || y >= H || a <= 0) return;
+  fb[y][x] = lerpColor(fb[y][x], c, a > 1 ? 1 : a);
+}
+static uint32_t bScale(uint32_t c, float k) {
+  k = constrain(k, 0.0f, 1.0f);
+  return scale(c, k * 255, k * 255, k * 255);
+}
+static inline float bClamp(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+void fxBounce() {
+  const int FLOOR = 14;  // the first floor row
+  static const uint32_t COL[4] = {0xFF3020, 0xFFC818, 0x20C8FF, 0xD040FF};
+  static const float RAD[4] = {2.2f, 1.8f, 2.0f, 1.6f};
+  if (fxFresh) {
+    for (int i = 0; i < 4; i++) {
+      Ball &b = balls[i];
+      b.x = 2.5f + i * 3.6f, b.y = rnd(1, 6), b.vx = rnd(2.5f, 5.5f) * (i & 1 ? -1 : 1), b.vy = 0;
+      b.r = RAD[i], b.squash = 0, b.hit = 0, b.c = COL[i];
+      for (int k = 0; k < 6; k++) b.hx[k] = b.x, b.hy[k] = b.y;
+    }
+    for (auto &s : bSparks) s.life = 0;
+  }
+  float dt = min(sdt(), 0.05f);
+  // Move the balls in small steps so fast ones don't pass through each other.
+  for (int step = 0; step < 2; step++) {
+    float h = dt / 2;
+    for (auto &b : balls) {
+      b.vy += 34 * h, b.x += b.vx * h, b.y += b.vy * h;
+      if (b.x < b.r) b.x = b.r, b.vx = fabsf(b.vx), b.squash = max(b.squash, 0.3f);
+      if (b.x > W - b.r) b.x = W - b.r, b.vx = -fabsf(b.vx), b.squash = max(b.squash, 0.3f);
+      if (b.y > FLOOR - b.r) {
+        float hit = b.vy;
+        b.y = FLOOR - b.r, b.vy = -b.vy * 0.84f;
+        if (hit > 6) {
+          b.squash = bClamp(hit / 22), b.hit = bClamp(hit / 20);
+          bSpray(b.x - b.r * 0.9f, FLOOR - 0.5f, b.c, 1 + (int)(hit / 10), 0.5f + hit / 40, -1);
+          bSpray(b.x + b.r * 0.9f, FLOOR - 0.5f, b.c, 1 + (int)(hit / 10), 0.5f + hit / 40, 1);
+        }
+        if (fabsf(b.vy) < 10) b.vy = -rnd(17, 24);  // keep them bouncing, to different heights
+        b.vx = constrain(b.vx + rnd(-1.2f, 1.2f), -7.0f, 7.0f);
+        if (fabsf(b.vx) < 1.5f) b.vx = b.vx < 0 ? -1.5f : 1.5f;
+      }
+    }
+    // Balls knock into each other.
+    for (int i = 0; i < 4; i++)
+      for (int j = i + 1; j < 4; j++) {
+        Ball &a = balls[i], &b = balls[j];
+        float dx = b.x - a.x, dy = b.y - a.y, d = sqrtf(dx * dx + dy * dy), md = a.r + b.r;
+        if (d >= md || d < 0.001f) continue;
+        float nx = dx / d, ny = dy / d, ma = a.r * a.r, mb = b.r * b.r;
+        float push = (md - d) / (ma + mb);
+        a.x -= nx * push * mb, a.y -= ny * push * mb, b.x += nx * push * ma, b.y += ny * push * ma;
+        float rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (rel <= 0) continue;
+        float imp = 1.9f * rel / (ma + mb);
+        a.vx -= imp * mb * nx, a.vy -= imp * mb * ny, b.vx += imp * ma * nx, b.vy += imp * ma * ny;
+        if (rel > 4) {
+          a.squash = max(a.squash, 0.35f), b.squash = max(b.squash, 0.35f);
+          bSpray(a.x + nx * a.r, a.y + ny * a.r, lerpColor(a.c, b.c, 0.5f), 3, 0.5f, 0);
+        }
+      }
+  }
+  // Remember where each ball has been, for its trail.
+  static float histT = 0;
+  histT += dt;
+  if (histT > 0.025f) {
+    histT = 0;
+    for (auto &b : balls) {
+      for (int k = 5; k > 0; k--) b.hx[k] = b.hx[k - 1], b.hy[k] = b.hy[k - 1];
+      b.hx[0] = b.x, b.hy[0] = b.y;
+    }
+  }
+
+  // The room: a dim back wall lit softly from above, and a glossy floor.
+  auto wall = [](int x, int y) {
+    float ex = (x - 7.5f) * 0.7f, ey = y + 2.0f;
+    float k = bClamp(1 - sqrtf(ex * ex + ey * ey) / 15);
+    return lerpColor(0x161236, 0x54448A, k);
+  };
+  for (int y = 0; y < FLOOR; y++)
+    for (int x = 0; x < W; x++) fb[y][x] = wall(x, y);
+  // Faint trails behind fast balls.
+  for (auto &b : balls) {
+    float sp = sqrtf(b.vx * b.vx + b.vy * b.vy);
+    if (sp < 8) continue;
+    for (int k = 1; k < 6; k++) {
+      float a = (1 - k / 6.0f) * 0.3f * bClamp((sp - 8) / 10);
+      int tx = floorf(b.hx[k]), ty = floorf(b.hy[k]);
+      for (int e = 0; e < 4; e++) bBlend(tx - 1 + (e & 1), ty - 1 + (e >> 1), b.c, a);
+    }
+  }
+  // Sparks from the landings and knocks.
+  for (auto &s : bSparks) {
+    if (s.life <= 0) continue;
+    s.vy += 30 * dt, s.x += s.vx * dt, s.y += s.vy * dt, s.life -= dt * 1.8f;
+    if (s.y > FLOOR - 0.2f && s.vy > 0) s.y = FLOOR - 0.2f, s.vy *= -0.4f, s.vx *= 0.7f;
+    if (s.life > 0) addAA(s.x - 0.5f, s.y - 0.5f, bScale(lerpColor(s.c, 0xFFFFFF, 0.35f), s.life * 0.8f));
+  }
+  // The balls: shaded spheres lit from the top left, with a bright highlight.
+  for (auto &b : balls) {
+    b.squash = max(0.0f, b.squash - dt * 4.5f);
+    float s = b.squash * 0.45f, rx = b.r * (1 + s), ry = b.r * (1 - s);
+    float cy = b.y + (b.y > FLOOR - b.r - 0.3f ? b.r - ry : 0);  // squash down onto the floor
+    for (int y = (int)floorf(cy - ry - 1); y <= (int)(cy + ry + 1); y++)
+      for (int x = (int)floorf(b.x - rx - 1); x <= (int)(b.x + rx + 1); x++) {
+        float dx = (x + 0.5f - b.x) / rx, dy = (y + 0.5f - cy) / ry, d = sqrtf(dx * dx + dy * dy);
+        float cov = bClamp((1 - d) * min(rx, ry) + 0.5f);
+        if (cov <= 0) continue;
+        float nz = sqrtf(max(0.0f, 1 - min(1.0f, d * d)));
+        float diff = max(0.0f, -0.48f * dx - 0.62f * dy + 0.62f * nz);
+        float spec = powf(max(0.0f, -0.4f * dx - 0.5f * dy + 0.77f * nz), 14);
+        uint32_t c = lerpColor(bScale(b.c, 0.22f + 0.95f * diff), 0xFFFFFF, spec * 0.9f);
+        c = lerpColor(c, 0xFFFFFF, b.hit * 0.25f);
+        bBlend(x, y, c, cov);
+      }
+    b.hit = max(0.0f, b.hit - dt * 3);
+  }
+  // The floor: a polished surface that mirrors the balls, with soft shadows.
+  for (int y = FLOOR; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      float k = (1 - (y - FLOOR) * 0.35f) * bClamp(1 - fabsf(x - 7.5f) / 11);
+      fb[y][x] = lerpColor(0x2A2040, 0x6A5888, k);
+      int my = 2 * FLOOR - 1 - y;  // the row it mirrors
+      uint32_t m = fb[my][x], w = wall(x, my);
+      int dr = max(0, (int)(m >> 16 & 255) - (int)(w >> 16 & 255)), dg = max(0, (int)(m >> 8 & 255) - (int)(w >> 8 & 255)),
+          db = max(0, (int)(m & 255) - (int)(w & 255));
+      float rk = y == FLOOR ? 0.45f : 0.22f;
+      fbAdd(x, y, rgb(dr * rk, dg * rk, db * rk));
+    }
+  // A soft pool of coloured light where a ball has just landed.
+  for (auto &b : balls)
+    if (b.hit > 0)
+      for (int y = FLOOR; y < H; y++)
+        for (int x = 0; x < W; x++) {
+          float g = b.hit * bClamp(1 - fabsf(x + 0.5f - b.x) / (b.r + 2.5f)) * (y == FLOOR ? 0.55f : 0.3f);
+          if (g > 0) bBlend(x, y, lerpColor(b.c, 0xFFFFFF, 0.2f), g);
+        }
+  for (auto &b : balls) {
+    float lift = bClamp((FLOOR - b.r - b.y) / 11), w = b.r * (1.3f - lift * 0.5f), a = 0.6f * (1 - lift * 0.8f);
+    for (int x = (int)floorf(b.x - w - 1); x <= (int)(b.x + w + 1); x++)
+      bBlend(x, FLOOR, 0x000000, a * bClamp(w - fabsf(x + 0.5f - b.x) + 0.5f));
+  }
+  gammaAll();
 }
 
 void fxSpiral() {
