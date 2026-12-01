@@ -47,6 +47,7 @@ enum Effect {
   FX_CLOUDS,
   FX_FIREFLIES, FX_KOI, FX_LEAVES, FX_CANDLE, FX_CAMPFIRE, FX_RAINYWIN, FX_MOONRISE, FX_JELLY,
   FX_INK, FX_TIDEPOOL, FX_KALEIDO, FX_GALAXY, FX_SANDGARDEN, FX_HOURGLASS, FX_BREATHEGUIDE,  // more calm
+  FX_NEWYEAR, FX_BIRTHDAY, FX_ANNIVERSARY,  // more seasonal
   FX_COUNT
 };
 
@@ -1128,45 +1129,6 @@ void fxSnake() {
   }
 }
 
-// ---- Seasonal effects -------------------------------------------------------
-const char *const PUMPKIN[] = {
-  ".......GG.......", "......GG........", "...OOOOOOOOOO...", "..OOOOOOOOOOOO..", ".OOOOOOOOOOOOOO.",
-  ".OOKKKOOOOKKKOO.", ".OOOKKOOOOKKOOO.", "OOOOOOOKKOOOOOOO", "OOOOOOOOOOOOOOOO", "OOKOOOOOOOOOOKOO",
-  "OOKKKOKKKKOKKKOO", ".OOKKKKKKKKKKOO.", ".OOOOKKOOKKOOOO.", "..OOOOOOOOOOOO..", "...OOOOOOOOOO...",
-};
-const char *const GHOST[] = {
-  "......WWWW......", "....WWWWWWWW....", "...WWWWWWWWWW...", "..WWWWWWWWWWWW..", "..WWBBWWWWBBWW..",
-  "..WWBBWWWWBBWW..", "..WWWWWWWWWWWW..", "..WWWWWMMWWWWW..", "..WWWWWMMWWWWW..", "..WWWWWWWWWWWW..",
-  "..WWWWWWWWWWWW..", "..WWWWWWWWWWWW..", "..W.WW.WW.WW.W..",
-};
-const char *const BAT_UP[] = {"X.........X", "XX.......XX", "XXX.X.X.XXX", ".XXXXXXXXX.", "....XXX...."};
-const char *const BAT_DOWN[] = {"....X.X....", "...XXXXX...", ".XXXXXXXXX.", "XXX.XXX.XXX", "X...XXX...X"};
-
-void fxHalloween() {
-  static float flicker = 1;
-  int scene = (int)(tsec / 10) % 3;
-  if (scene == 0) {  // jack-o'-lantern with a flickering candle inside
-    fill(0);
-    flicker = constrain(flicker + rnd(-0.15f, 0.15f), 0.45f, 1.0f);
-    uint8_t f = flicker * 255;
-    candle = scale(0xFFB020, f, f, f);
-    drawSprite(PUMPKIN, 15, 0, 0);
-  } else if (scene == 1) {  // floating ghost
-    fill(0x040010);
-    drawSprite(GHOST, 13, 0, 1 + (int)roundf(1.5f * sinf(tsec * 2.5f)));
-  } else {  // bat flying past the moon
-    fill(0x060014);
-    for (int y = 0; y < 7; y++)
-      for (int x = 8; x < W; x++) {
-        float dx = x - 11.5f, dy = y - 3.5f;
-        if (dx * dx + dy * dy < 7) setPx(x, y, 0x807040);
-      }
-    spriteInk = 0x9030E0;
-    int bx = 16 - (int)fmodf(tsec * 5, 30), by = 6 + (int)roundf(2.5f * sinf(tsec * 3));
-    drawSprite((int)(tsec * 6) % 2 ? BAT_UP : BAT_DOWN, 5, bx, by);
-  }
-}
-
 struct Flake { float x, y, v; } flakes[24];
 uint8_t snowPile[W];
 void fxSnow() {
@@ -1248,21 +1210,6 @@ void fxChase() {
     spriteInk = 0x2030FF, eyeWhite = pupil = 0xFFC0C0;
     drawSprite(CHASE_GHOST[frame], 7, (int)gx, 4);
     drawChomper(gx + 15, -1);
-  }
-}
-
-const char *const HEART[] = {".X.X.", "XXXXX", "XXXXX", ".XXX.", "..X.."};
-struct Floater { float x, y, v, phase; uint32_t color; } hearts[5];
-void fxHearts() {
-  static const uint32_t COLORS[] = {0xFF1040, 0xFF60A0, 0xC020FF, 0xFF0010};
-  if (fxFresh)
-    for (auto &h : hearts) h = {rnd(0, 11), rnd(0, 20), rnd(2, 4), rnd(0, 6.28f), COLORS[random(4)]};
-  fill(0);
-  for (auto &h : hearts) {
-    h.y -= h.v * sdt();
-    if (h.y < -5) h = {rnd(0, 11), H + rnd(0, 6), rnd(2, 4), rnd(0, 6.28f), COLORS[random(4)]};
-    spriteInk = h.color;
-    drawSprite(HEART, 5, (int)roundf(h.x + 1.2f * sinf(tsec * 2 + h.phase)), (int)roundf(h.y));
   }
 }
 
@@ -1451,6 +1398,9 @@ void drawEffect() {
     case FX_SANDGARDEN: fxSandGarden(); break;
     case FX_HOURGLASS: fxHourglass(); break;
     case FX_BREATHEGUIDE: fxBreatheGuide(); break;
+    case FX_NEWYEAR: fxNewYear(); break;
+    case FX_BIRTHDAY: fxBirthday(); break;
+    case FX_ANNIVERSARY: fxAnniversary(); break;
   }
   fxFresh = false;
 }

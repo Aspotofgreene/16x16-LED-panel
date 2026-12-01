@@ -349,52 +349,163 @@ void fxDay() {
   }
 }
 
-// ---- Cat and mouse: the cat pounces, misses, and gets dizzy ----------------
-const char *const CAT[] = {"C.C......", "CCC.....C", "CEC.....C", "CCCCCCCC.", ".CCCCCCC.", ".C.C.C.C."};
-const char *const MOUSE[] = {".MM..", "MMMMT"};
-const char *const CHEESE[] = {".YY", "YhY"};
+// ---- Cat and mouse: in a cosy room at night, a mouse sneaks out of its hole
+// for some cheese. The cat creeps up, wiggles and pounces, but the mouse
+// dashes home and the cat smacks into the wall. A picture falls on its head,
+// it sits there dizzy, then slinks off, and the mouse dances and eats -------
+// The cat faces left as drawn (flip to face right).
+const char *const CAT_WALK_A[] = {"O.O........", "OOO.......O", "EOE......O.", "OPODOODOOO.", ".WOOOOOOO..", ".W.O...O.O."};
+const char *const CAT_WALK_B[] = {"O.O........", "OOO......O.", "EOE......O.", "OPODOODOOO.", ".WOOOOOOO..", "..WO...OO.."};
+const char *const CAT_CROUCH[] = {"..........O", "O.O......O.", "OOO.....OO.", "EOEOOOOOOO.", "OPODOODOOO.", "WW.O...O.O."};
+const char *const CAT_POUNCE[] = {"O.O.........", "OOOODOODOO..", "EOEOOOOOOOOO", "OPO.......OO", "WW........O."};
+const char *const CAT_DIZZY[] = {"O.O....", "OOO....", "XOX....", "OPO....", "OWOO...", "OWOOO.O", "WOWOOOO"};
+const char *const CAT_SULK[] = {"O.O........", "OOO........", "EOE........", "OPODOODOOO.", ".WOOOOOOOO.", ".W.O...O.OO"};
+// The mouse faces right as drawn.
+const char *const MOUSE_A[] = {"...PP.", "TGGGKN", ".GGGG."};
+const char *const MOUSE_RUN[] = {"T..PP.", ".GGGKN", ".GG.G."};
+const char *const MOUSE_NIBBLE[] = {"..PP..", "TGGGG.", ".GGGKN"};
+const char *const CHEESE_W[] = {"...Y", ".YYY", "YYhY"};
 
+// The cheese wedge, with 'eaten' columns already nibbled away.
+void drawCheese(float x, float y, int eaten) {
+  int ox = roundf(x), oy = roundf(y);
+  for (int r = 0; r < 3; r++)
+    for (int c = eaten; c < 4; c++) {
+      char k = CHEESE_W[r][c];
+      if (k == '.') continue;
+      setPx(ox + c, oy + r, k == 'Y' ? 0xFFC820 : 0xB08000);
+    }
+}
+
+void fbShift(int sx, int sy);
 void fxCat() {
-  const float LEN = 20;
+  const float LEN = 22;
   storyStart(LEN);
   float t = storyT;
-  fill(0x140A1C);
-  rect(0, 9, W - 1, 9, 0x241020);
-  for (int x = 0; x < W; x++) setPx(x, 14, x % 4 ? 0x301808 : 0x200E04), setPx(x, 15, 0x281408);
-  rect(0, 11, 1, 13, 0x000000);  // mouse hole
-  setPx(0, 10, 0x000000);
-  static const Ink CI[] = {{'C', 0xE07010}, {'E', 0x20FF20}, {0, 0}};
-  static const Ink MI[] = {{'M', 0x8888A0}, {'T', 0xFF7090}, {0, 0}};
-  static const Ink YI[] = {{'Y', 0xFFC000}, {'h', 0x806000}, {0, 0}};
-  // Mouse: out of the hole, over to the cheese, then a dash home with it.
-  float mx = -5;
-  bool mouseRight = true, carrying = false;
-  if (t < 9.3f) mx = lerpf(-5, 1, ease(seg(0.5f, 1.5f))) + (t > 3 && (int)(t * 3) % 2);  // sniffing
-  if (t > 9.3f && t < 10) mx = lerpf(1, -6, seg(9.3f, 9.8f)), mouseRight = false, carrying = true;
-  if (t > 12.5f && t < 15) mx = lerpf(-6, -2, ease(seg(12.5f, 13.3f))) - 4 * ease(seg(14.2f, 15)), carrying = true;
-  if (t > 16.8f) mx = lerpf(-6, 3, ease(seg(16.8f, 18))), carrying = true;
-  float my = 12 - (t > 18.2f ? fabsf(sinf(t * 7)) * 1.5f : 0);
-  if (t < 9.3f) drawArt(CHEESE, 2, 6, 12, YI);
-  drawArt(MOUSE, 2, mx, my, MI, mouseRight);
-  if (carrying) drawArt(CHEESE, 2, mouseRight ? mx + 4 : mx - 2, my - 1, YI);
-  // Cat: sneaks in, wiggles, pounces, gets dizzy, slinks off.
-  float cx = 17, cy = 8;
-  bool catRight = false;
-  if (t > 3.5f) cx = lerpf(17, 9, seg(3.5f, 8));
-  if (t > 8 && t < 9) cx = 9 + ((int)(t * 14) % 2);
-  if (t >= 9) {
-    float p = ease(seg(9, 10));
-    cx = lerpf(9, 2, p);
-    cy = 8 - 5 * sinf(PI * p);
-  }
-  if (t > 15) catRight = true, cx = 2 + 4.5f * (t - 15.5f > 0 ? t - 15.5f : 0);
-  drawArt(CAT, 6, cx, cy, CI, catRight);
-  if (t > 10 && t < 15) {  // dizzy stars
-    for (int i = 0; i < 3; i++) {
-      float a = t * 5 + i * 2.1f;
-      setPx(roundf(3 + 2.2f * cosf(a)), roundf(6 + 0.9f * sinf(a)), 0xFFE020);
+  // The room: striped wallpaper, a window with the moon, a picture, a
+  // skirting board with the mouse hole, and a wooden floor.
+  for (int y = 0; y < 12; y++)
+    for (int x = 0; x < W; x++) fb[y][x] = x % 4 == 1 ? 0x1C1030 : 0x140A24;
+  rect(10, 1, 14, 5, 0x6A4220);  // window frame
+  rect(11, 2, 13, 4, 0x0A1A50);
+  setPx(13, 2, 0xF0F0C0);
+  setPx(11, 4, 0x8090D0);
+  setPx(12, 3, 0x6A4220);  // the cross bar
+  rect(0, 12, W - 1, 12, 0x3A2010);
+  for (int y = 13; y < H; y++)
+    for (int x = 0; x < W; x++) fb[y][x] = (x + y * 3) % 6 == 0 ? 0x381C08 : (y % 2 ? 0x5A3214 : 0x502C10);
+  rect(0, 10, 1, 12, 0x000000);  // the mouse hole
+  setPx(2, 11, 0x000000), setPx(2, 12, 0x000000);
+
+  // The picture: hangs on the wall, falls when the cat hits it.
+  {
+    float px = 4, py = 2;
+    if (t > 9.4f && t < 9.8f) py = lerpf(2, 5.5f, seg(9.4f, 9.8f) * seg(9.4f, 9.8f));
+    else if (t >= 9.8f && t < 10.3f) {
+      float p = seg(9.8f, 10.3f);
+      px = lerpf(4, 9, p), py = lerpf(5.5f, 12, p) - 2.5f * sinf(PI * p);
+    } else if (t >= 10.3f) px = 9, py = 12;
+    int ix = roundf(px), iy = roundf(py);
+    if (t < 10.3f) {
+      rect(ix, iy, ix + 3, iy + 3, 0xA06A30);
+      setPx(ix + 1, iy + 1, 0x4080E0), setPx(ix + 2, iy + 1, 0xFFE040);
+      setPx(ix + 1, iy + 2, 0x30A040), setPx(ix + 2, iy + 2, 0x30A040);
+    } else {
+      rect(ix, 13, ix + 3, 13, 0xA06A30);  // lying flat on the floor
+      setPx(ix + 1, 13, 0x4080E0);
     }
   }
+
+  // ---- The mouse ----
+  static const Ink MI[] = {{'G', 0xA8A8C0}, {'P', 0xFF98B8}, {'K', 0x080808}, {'N', 0xFF5088}, {'T', 0xD07898}, {0, 0}};
+  float mx = -7, my = 11;
+  bool mRight = true, carry = false, nibble = false, run = false;
+  int eaten = 0;
+  const float CHX = 9;  // where the cheese sits
+  if (t < 0.6f) mx = -7;
+  else if (t < 1.8f) mx = -3;  // peeking out
+  else if (t < 2.8f) mx = lerpf(-3, 3, ease(seg(1.8f, 2.8f))), run = true;
+  else if (t < 8.5f) mx = 3, nibble = (int)(t * 5) % 2;
+  else if (t < 9.1f) mx = lerpf(3, -7, seg(8.5f, 9.1f)), mRight = false, carry = true, run = true;
+  else if (t < 10.8f) mx = -7;
+  else if (t < 12.6f) mx = -3, mRight = true, carry = false;  // peeks out to laugh
+  else if (t < 15.6f) mx = -7;
+  else if (t < 16.4f) mx = lerpf(-7, 5, ease(seg(15.6f, 16.4f))), carry = true, run = true;
+  else mx = 5, carry = true;
+  if (t > 4) eaten = 1;
+  if (t > 6) eaten = 2;
+  bool dancing = t > 16.4f && t < 19;
+  if (dancing) {
+    mRight = (int)(t * 2.5f) % 2;
+    my = 11 - fabsf(sinf(t * 7.8f)) * 1.6f;
+    run = (int)(t * 5) % 2;
+  }
+  if (t > 19) eaten = 2 + (int)(seg(19, 20.6f) * 2.99f), mRight = true;
+  // The cheese.
+  if (t < 8.5f) drawCheese(CHX, 11, eaten);
+  else if (carry && t < 16.4f) drawCheese(mRight ? mx + 5 : mx - 3, my - 1, eaten);
+  else if (dancing) drawCheese(mx + 1, my - 3, eaten);
+  else if (t >= 19 && eaten < 4) drawCheese(mx + 6, 11, eaten);
+  const char *const *ms = nibble ? MOUSE_NIBBLE : run ? MOUSE_RUN : MOUSE_A;
+  drawArt(ms, 3, mx, my, MI, !mRight);
+  if (t > 1 && t < 1.15f) setPx(roundf(mx) + 4, roundf(my) + 1, 0xA8A8C0);  // a blink
+  if (t > 11 && t < 12.6f && (int)(t * 4) % 2) setPx(roundf(mx) + 6, roundf(my) + 2, 0xFF4070);  // sticks out its tongue
+  // "!" when it spots the cat.
+  if (t > 7.9f && t < 8.6f) {
+    int ex = roundf(mx) + 3;
+    setPx(ex, 6, 0xFF3020), setPx(ex, 7, 0xFF3020), setPx(ex, 9, 0xFF3020);
+  }
+  // Music notes while it dances, then a happy heart once the cheese is gone.
+  if (dancing && (int)(t * 2) % 2) {
+    float ny = 8 - fmodf(t * 2, 1) * 4;
+    int nx = roundf(mx) + ((int)t % 2 ? 6 : -1);
+    setPx(nx, ny, 0xFFD040), setPx(nx + 1, ny - 1, 0xFFD040), setPx(nx + 1, ny, 0xFFD040);
+  }
+  if (t > 20.6f) {
+    float hy = 8 - (t - 20.6f) * 2;
+    int hx = roundf(mx) + 2;
+    setPx(hx, hy, 0xFF2050), setPx(hx + 2, hy, 0xFF2050);
+    rect(hx, hy + 1, hx + 2, hy + 1, 0xFF2050);
+    setPx(hx + 1, hy + 2, 0xFF2050);
+  }
+
+  // ---- The cat ----
+  static const Ink CI[] = {{'O', 0xE87818}, {'D', 0xA04808}, {'E', 0x40FF50}, {'P', 0xFF7090},
+                           {'W', 0xFFF0E0}, {'X', 0xFFFFFF}, {0, 0}};
+  float cx = 18, cy = 8;
+  bool cRight = false;
+  const char *const *cs = CAT_WALK_A;
+  int rows = 6;
+  bool step = (int)(t * 4) % 2;
+  if (t < 3.2f) cx = 18;
+  else if (t < 7.2f) cx = lerpf(18, 7, seg(3.2f, 7.2f)), cs = step ? CAT_WALK_B : CAT_WALK_A;  // creeping in
+  else if (t < 8.6f) cx = 7 + ((int)(t * 12) % 2), cs = CAT_CROUCH;  // wiggle, wiggle...
+  else if (t < 9.3f) {  // POUNCE!
+    float p = seg(8.6f, 9.3f);
+    cx = lerpf(7, -1, p), cy = 9 - 5 * sinf(PI * p), cs = CAT_POUNCE, rows = 5;
+  } else if (t < 13.6f) {  // bonk: bounced back, sitting there dizzy
+    cx = lerpf(-1, 4, ease(seg(9.3f, 9.6f))), cy = 7, cs = CAT_DIZZY, rows = 7;
+  } else if (t < 14.2f) cx = 4, cy = 7, cs = CAT_DIZZY, rows = 7;
+  else cx = lerpf(4, 18, seg(14.2f, 16.6f)), cRight = true, cs = CAT_SULK;
+  if (cs == CAT_DIZZY && t >= 13.6f) {  // shakes its head clear
+    cx += (int)(t * 16) % 2;
+  }
+  drawArt(cs, rows, cx, cy, CI, cRight);
+  if (cs == CAT_DIZZY && t >= 13.6f) {  // eyes back to normal
+    setPx(roundf(cx), roundf(cy) + 2, 0x40FF50), setPx(roundf(cx) + 2, roundf(cy) + 2, 0x40FF50);
+  }
+  if (t > 3.2f && t < 7.2f && (int)(t * 1.5f) % 3 == 0) {  // a slow blink as it creeps
+    setPx(roundf(cx), roundf(cy) + 2, 0xE87818), setPx(roundf(cx) + 2, roundf(cy) + 2, 0xE87818);
+  }
+  // Dizzy stars circling its head.
+  if (t > 9.6f && t < 13.6f)
+    for (int i = 0; i < 3; i++) {
+      float a = t * 5 + i * 2.1f;
+      setPx(roundf(cx + 1 + 2.4f * cosf(a)), roundf(cy - 1 + 0.9f * sinf(a)), i == 1 ? 0xFFFFFF : 0xFFE020);
+    }
+  // The bonk: a flash at the wall and the whole room shakes.
+  if (t > 9.25f && t < 9.45f) setPx(0, 7, 0xFFFFFF), setPx(1, 6, 0xFFF080), setPx(1, 8, 0xFFF080);
+  if (t > 9.3f && t < 9.7f) fbShift((int)(t * 40) % 3 - 1, 0);
   storyFade(LEN);
 }
 

@@ -976,3 +976,748 @@ void fxBreatheGuide() {
     }
   gammaAll();
 }
+
+// ---- Halloween: a spooky night in the graveyard. A big moon with clouds
+// drifting over it, a twisted tree and a tombstone, rolling fog, a glowing
+// jack-o'-lantern, bats flitting past the moon, a ghost floating by now and
+// then, and the odd flash of lightning -------------------------------------
+const char *const JACK[] = {
+  "....S....",
+  "..OODOO..",
+  ".OOODOOO.",
+  "OFFODOFFO",
+  "OOOOFOOOO",
+  "OFFFFFFFO",
+  ".OFOOOFO.",
+  "..OODOO..",
+};
+const char *const SPOOKY_TREE[] = {
+  "X...X.",
+  ".X.X..",
+  "..XX.X",
+  "..X.X.",
+  "..XX..",
+  "..X...",
+  "..X...",
+  ".XX...",
+  "XXXX..",
+};
+
+void fxHalloween() {
+  float t = tsec, dt = min(sdt(), 0.05f);
+  // Lightning: a rare double flash.
+  float lp = pmod(t, 23), flash = 0;
+  if (lp > 22.2f && lp < 22.35f) flash = 1;
+  else if (lp > 22.5f && lp < 22.6f) flash = 0.6f;
+  // The sky, purple near the horizon.
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) fb[y][x] = lerpColor(lerpColor(0x1C0C40, 0x6A2E86, y / 13.0f), 0xC8C0FF, flash * 0.6f);
+  // A few stars.
+  for (int i = 0; i < 6; i++) {
+    int sx = fwHash(i * 7 + 300) * 16, sy = fwHash(i * 7 + 301) * 6;
+    if (sx > 7 && sy < 7) continue;  // not over the moon
+    float tw = 0.5f + 0.5f * sinf(t * (1.5f + i * 0.3f) + i * 2);
+    bBlend(sx, sy, 0xE0D8FF, 0.25f + 0.5f * tw);
+  }
+  // The moon with a soft glow and a few craters.
+  const float MOONX = 11.5f, MOONY = 3.6f, MOONR = 2.7f;
+  for (int y = 0; y < 10; y++)
+    for (int x = 5; x < W; x++) {
+      float d = sqrtf(sqf(x + 0.5f - MOONX) + sqf(y + 0.5f - MOONY));
+      if (d > MOONR + 0.5f) {
+        float g = bClamp(1 - (d - MOONR) / 4.5f);
+        bBlend(x, y, 0xB088C0, g * g * 0.45f);
+        continue;
+      }
+      uint32_t c = 0xFFF0C8;
+      if (sqf(x - 10.6f) + sqf(y - 2.4f) < 0.6f || sqf(x - 12.6f) + sqf(y - 4.6f) < 0.9f || (x == 10 && y == 5)) c = 0xD8C8A0;
+      bBlend(x, y, c, bClamp(MOONR + 0.5f - d));
+    }
+  // A thin cloud slides across the moon.
+  float cx = pmod(t * 1.1f, 30) - 7;
+  for (int y = 2; y < 7; y++)
+    for (int x = 0; x < W; x++) {
+      float a = bClamp(1 - fabsf(y - 4.2f - 0.4f * sinf(x * 0.8f)) / 1.3f) * bClamp(1 - fabsf(x - cx) / 5.5f);
+      bBlend(x, y, 0x584870, a * 0.7f);
+    }
+  // Bats flit past the moon, flapping.
+  for (int i = 0; i < 3; i++) {
+    float bp = pmod(t + i * 4.3f, 13) / 5.5f;  // each crosses for 5.5 s out of 13
+    if (bp > 1) continue;
+    bool left = i & 1;
+    float bx = left ? lerpf(-2, 18, bp) : lerpf(18, -2, bp);
+    float by = 2.5f + i * 1.6f + 1.4f * sinf(bp * 9 + i);
+    int ix = roundf(bx), iy = roundf(by), up = (int)(t * 9 + i) % 2;
+    uint32_t bc = 0x08040C;
+    bBlend(ix, iy, bc, 1);
+    bBlend(ix - 1, iy, bc, 1), bBlend(ix + 1, iy, bc, 1);
+    bBlend(ix - 2, iy + (up ? -1 : 1), bc, 1), bBlend(ix + 2, iy + (up ? -1 : 1), bc, 1);
+  }
+  // The ghost: every so often it drifts across, see-through and wavy.
+  float gp = pmod(t, 19);
+  if (gp < 10) {
+    bool rightward = (int)(t / 19) % 2 == 0;
+    float gx = rightward ? lerpf(-4, 20, gp / 10) : lerpf(20, -4, gp / 10), gy = 6 + 1.3f * sinf(t * 2.2f);
+    float lean = rightward ? -0.3f : 0.3f;
+    for (int y = (int)gy - 4; y <= (int)gy + 6; y++)
+      for (int x = (int)gx - 4; x <= (int)gx + 4; x++) {
+        int n = 0;
+        for (int k = 0; k < 4; k++) {
+          float px = x + 0.25f + (k & 1) * 0.5f, py = y + 0.25f + (k >> 1) * 0.5f;
+          float sx = px - gx - lean * (py - gy);
+          bool head = sqf(sx) + sqf(py - gy) < 6.8f;
+          float bottom = gy + 3.6f + 0.6f * sinf(px * 2.2f + t * 9);
+          bool body = py >= gy && py < bottom && fabsf(sx) < 2.6f;
+          n += head || body;
+        }
+        if (!n) continue;
+        float glow = bClamp(1 - fabsf(x + 0.5f - gx) / 4);
+        bBlend(x, y, lerpColor(0xA8B8F0, 0xF4F8FF, glow), n / 4.0f * 0.82f);
+      }
+    int ex = roundf(gx - 0.5f + (rightward ? 0.4f : -0.4f)), ey = roundf(gy - 0.7f);
+    bBlend(ex - 1, ey, 0x100818, 0.95f), bBlend(ex + 1, ey, 0x100818, 0.95f);
+    bBlend(ex, ey + 2, 0x100818, 0.7f);
+  }
+  // The ground, the twisted tree and a tombstone, in silhouette.
+  for (int y = 12; y < H; y++)
+    for (int x = 0; x < W; x++) fb[y][x] = lerpColor(y == 12 ? 0x1A0E22 : 0x10081A, 0xC8C0FF, flash * 0.25f);
+  for (int r = 0; r < 9; r++)
+    for (int c = 0; c < 6; c++)
+      if (SPOOKY_TREE[r][c] == 'X') fb[4 + r][c] = 0x06030A;
+  for (int y = 9; y < 13; y++)
+    for (int x = 4; x < 7; x++) {
+      if (y == 9 && x != 5) continue;
+      fb[y][x] = x == 6 ? 0x4A4860 : 0x6A6884;  // moonlit on one side
+    }
+  bBlend(5, 11, 0x302E40, 0.8f);  // a carved line
+  // The jack-o'-lantern, its face flickering with candlelight.
+  static float flick = 1;
+  flick = constrain(flick + rnd(-0.18f, 0.18f) * dt * 30, 0.55f, 1.0f);
+  const int JX = 7, JY = 8;
+  // Its light spills onto the ground and fog around it.
+  for (int y = 9; y < H; y++)
+    for (int x = 3; x < W; x++) {
+      float d = sqrtf(sqf(x - 11) + sqf((y - 13) * 1.4f));
+      bBlend(x, y, 0xFF7010, bClamp(1 - d / 6) * 0.35f * flick);
+    }
+  // Fog rolling along the ground.
+  for (int y = 10; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      float f = 0.5f + 0.25f * sinf(x * 0.7f + t * 0.9f + y) + 0.25f * sinf(x * 0.31f - t * 0.5f + y * 2.1f);
+      bBlend(x, y, 0x9080B8, f * bClamp((y - 9.0f) / 3.5f) * 0.65f);
+    }
+  for (int r = 0; r < 8; r++)
+    for (int c = 0; c < 9; c++) {
+      char k = JACK[r][c];
+      if (k == '.') continue;
+      int x = JX + c, y = JY + r;
+      uint32_t col;
+      if (k == 'S') col = 0x2A7020;
+      else if (k == 'F') col = lerpColor(0xFFB020, 0xFFF4A0, flick - 0.45f);
+      else {
+        float side = fabsf(c - 4) / 4.5f;  // rounder: darker at the sides and bottom
+        col = lerpColor(k == 'D' ? 0x7A2400 : 0xB03C00, 0x401000, side * 0.6f + (r == 7 ? 0.3f : r == 1 ? 0.15f : 0));
+      }
+      if (k == 'F') col = bScale(col, 0.7f + 0.3f * flick);
+      fb[y][x] = col;
+    }
+  gammaAll();
+}
+
+// ---- Hearts: a big glossy heart beats in the middle, sending out soft rings
+// of light, while little hearts float up around it. Every so often it swells,
+// bursts into a shower of tiny hearts and grows back ------------------------
+inline bool inHeart(float u, float v) {
+  float a = u * u + v * v - 1;
+  return a * a * a - u * u * v * v * v <= 0;
+}
+// A smooth heart centred on (cx, cy), about 2.3 * S pixels wide.
+void drawHeart(float cx, float cy, float S, uint32_t c, float alpha, bool shade) {
+  if (S < 0.4f || alpha <= 0) return;
+  int x0 = max(0, (int)floorf(cx - 1.2f * S)), x1 = min(W - 1, (int)ceilf(cx + 1.2f * S));
+  int y0 = max(0, (int)floorf(cy - 1.1f * S - 1)), y1 = min(H - 1, (int)ceilf(cy + 1.2f * S));
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++) {
+      int n = 0;
+      for (int k = 0; k < 9; k++) {
+        float u = (x + (k % 3 + 0.5f) / 3 - cx) / S, v = (cy - (y + (k / 3 + 0.5f) / 3)) / S + 0.15f;
+        n += inHeart(u, v);
+      }
+      if (!n) continue;
+      uint32_t col = c;
+      if (shade) {
+        float u = (x + 0.5f - cx) / S, v = (cy - y - 0.5f) / S + 0.15f;
+        float lit = clamp01(0.45f - u * 0.3f + v * 0.45f);
+        col = lerpColor(bScale(c, 0.42f), c, lit);
+        float spec = clamp01(1 - (sqf(u + 0.5f) + sqf(v - 0.62f)) / 0.09f);
+        col = lerpColor(col, 0xFFE4EE, spec * 0.9f);
+      }
+      blendPx(x, y, col, alpha * n / 9.0f);
+    }
+}
+
+struct Floater { float x, y, v, s, phase; uint32_t c; } hearts[7];
+struct HeartBit { float x, y, vx, vy, life, s; uint32_t c; } heartBits[22];
+void fxHearts() {
+  static const uint32_t COLORS[] = {0xFF2050, 0xFF70B0, 0xC040FF, 0xFF3070, 0xFF90C8};
+  auto spawn = [](Floater &h, bool anywhere) {
+    h.s = rnd(1.1f, 2.1f), h.x = rnd(2, 14), h.y = anywhere ? rnd(0, 18) : H + 2 * h.s + rnd(0, 4);
+    h.v = 1.2f + h.s * 0.9f, h.phase = rnd(0, 6.28f), h.c = COLORS[random(5)];
+  };
+  static int lastCycle = -1;
+  if (fxFresh) {
+    for (auto &h : hearts) spawn(h, true);
+    for (auto &b : heartBits) b.life = 0;
+    lastCycle = (int)(tsec / 14);
+  }
+  float t = tsec, dt = min(sdt(), 0.05f);
+  // A warm glow behind, with soft blurry lights drifting slowly.
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      float d = sqrtf(sqf(x - 7.5f) + sqf(y - 7.5f));
+      fb[y][x] = lerpColor(0x8A1A5A, 0x220830, clamp01(d / 11));
+    }
+  for (int i = 0; i < 6; i++) {
+    float bx = pmod(fwHash(i * 5 + 1) * 22 + t * (0.25f + 0.3f * fwHash(i * 5 + 2)), 24) - 4;
+    float by = fwHash(i * 5 + 3) * 16 + 1.5f * sinf(t * 0.4f + i), br = 1.6f + 1.6f * fwHash(i * 5 + 4);
+    uint32_t bc = i % 2 ? 0xFF80C0 : 0xC070FF;
+    for (int y = max(0, (int)(by - br - 1)); y <= min(H - 1, (int)(by + br + 1)); y++)
+      for (int x = max(0, (int)(bx - br - 1)); x <= min(W - 1, (int)(bx + br + 1)); x++) {
+        float d = sqrtf(sqf(x + 0.5f - bx) + sqf(y + 0.5f - by));
+        blendPx(x, y, bc, clamp01(1 - d / br) * 0.1f);
+      }
+  }
+  // The big heart's beat: a strong "lub" then a softer "dub".
+  float ph = pmod(t, 1.05f);
+  float pulse = 0.13f * expf(-sqf(ph / 0.07f)) + 0.08f * expf(-sqf((ph - 0.24f) / 0.07f));
+  // Every 14 s it swells, bursts and grows back.
+  int cyc = (int)(t / 14);
+  float p = pmod(t, 14), k = 1, whiten = 0;
+  if (p > 11 && p < 11.5f) k = 1 + (p - 11) * 0.7f, whiten = (p - 11) * 1.1f, pulse = 0;
+  else if (p >= 11.5f && p < 12.2f) k = 0;
+  else if (p >= 12.2f && p < 13.4f) {
+    float g = (p - 12.2f) / 1.2f;  // grows back with a little overshoot
+    k = 1 + 2.2f * powf(g - 1, 3) + 1.2f * powf(g - 1, 2);
+  }
+  if (cyc != lastCycle && p >= 11.5f) {
+    lastCycle = cyc;
+    for (int i = 0; i < 22; i++) {
+      HeartBit &b = heartBits[i];
+      float a = i * 6.2832f / 22 + rnd(-0.15f, 0.15f), v = rnd(5, 11);
+      b = {7.5f + cosf(a) * 2.5f, 7.5f + sinf(a) * 2.5f, cosf(a) * v, sinf(a) * v - 2, 1, rnd(0.9f, 1.4f), COLORS[random(5)]};
+    }
+  }
+  // Little hearts float up behind, swaying; smaller ones are fainter and slower.
+  for (auto &h : hearts) {
+    h.y -= h.v * dt;
+    if (h.y < -2 * h.s - 1) spawn(h, false);
+    float a = 0.35f + 0.35f * (h.s - 1.1f);
+    drawHeart(h.x + 1.1f * sinf(t * 1.6f + h.phase), h.y, h.s, h.c, a, false);
+  }
+  // Rings of light pulse out from the heart on each beat.
+  if (k > 0.5f && p < 11) {
+    float rp = clamp01(ph / 0.9f), rr = 4.5f + rp * 7;
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) {
+        float d = sqrtf(sqf(x + 0.5f - 7.5f) + sqf(y + 0.5f - 7.7f));
+        blendPx(x, y, 0xFF80B0, clamp01(1 - fabsf(d - rr)) * (1 - rp) * 0.3f);
+      }
+  }
+  // The big heart itself, with a soft glow around it.
+  if (k > 0.05f) {
+    float S = 3.9f * k * (1 + pulse);
+    softGlow(7.5f, 7.6f, S * 1.6f, 0xFF3070, 0.35f + pulse * 2);
+    drawHeart(7.5f, 7.6f, S, lerpColor(0xFF1848, 0xFFE0EC, whiten), 1, true);
+  }
+  // The burst: tiny hearts fly out, slow down and fade.
+  for (auto &b : heartBits) {
+    if (b.life <= 0) continue;
+    b.vx *= 1 - 1.6f * dt, b.vy = b.vy * (1 - 1.6f * dt) + 3 * dt;
+    b.x += b.vx * dt, b.y += b.vy * dt, b.life -= dt * 0.55f;
+    if (b.life > 0) drawHeart(b.x, b.y, b.s, b.c, min(1.0f, b.life * 1.5f), false);
+  }
+  // A few sparkles twinkle here and there.
+  for (int i = 0; i < 5; i++) {
+    float tw = sinf(t * 2.3f + i * 2.1f);
+    if (tw < 0.7f) continue;
+    int slot = (int)((t * 2.3f + i * 2.1f) / 6.2832f);
+    int sx = fwHash(i * 31 + slot * 7) * 16, sy = fwHash(i * 31 + slot * 7 + 1) * 16;
+    blendPx(sx, sy, 0xFFF0F8, (tw - 0.7f) / 0.3f);
+  }
+  gammaAll();
+}
+
+// ---- A tiny 3x5 font for numbers and greeting-card words -----------------
+// Each glyph is five rows of three bits (left pixel = 4).
+const uint8_t *glyph3x5(char ch) {
+  static const uint8_t DIG[10][5] = {{7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
+                                     {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 2, 2, 2}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7}};
+  static const uint8_t LET[26][5] = {
+    {2, 5, 7, 5, 5}, {6, 5, 6, 5, 6}, {7, 4, 4, 4, 7}, {6, 5, 5, 5, 6}, {7, 4, 6, 4, 7}, {7, 4, 6, 4, 4},  // A-F
+    {7, 4, 5, 5, 7}, {5, 5, 7, 5, 5}, {7, 2, 2, 2, 7}, {1, 1, 1, 5, 7}, {5, 5, 6, 5, 5}, {4, 4, 4, 4, 7},  // G-L
+    {5, 7, 7, 5, 5}, {6, 5, 5, 5, 5}, {7, 5, 5, 5, 7}, {6, 5, 6, 4, 4}, {7, 5, 5, 7, 1}, {6, 5, 6, 5, 5},  // M-R
+    {7, 4, 7, 1, 7}, {7, 2, 2, 2, 2}, {5, 5, 5, 5, 7}, {5, 5, 5, 5, 2}, {5, 5, 7, 7, 5}, {5, 5, 2, 5, 5},  // S-X
+    {5, 5, 2, 2, 2}, {7, 1, 2, 4, 7}};                                                                    // Y-Z
+  static const uint8_t SP[5] = {0, 0, 0, 0, 0}, EX[5] = {2, 2, 2, 0, 2}, HT[5] = {0, 5, 7, 7, 2};
+  if (ch >= '0' && ch <= '9') return DIG[ch - '0'];
+  if (ch >= 'A' && ch <= 'Z') return LET[ch - 'A'];
+  if (ch == '!') return EX;
+  if (ch == '*') return HT;  // a little heart
+  return SP;
+}
+// Draws one character at (x, y), each font pixel s x s screen pixels.
+void drawGlyph(char ch, int x, int y, uint32_t c, int s = 1, float a = 1) {
+  const uint8_t *g = glyph3x5(ch);
+  for (int r = 0; r < 5; r++)
+    for (int k = 0; k < 3; k++)
+      if (g[r] & (4 >> k))
+        for (int dy = 0; dy < s; dy++)
+          for (int dx = 0; dx < s; dx++) blendPx(x + k * s + dx, y + r * s + dy, c, a);
+}
+// A message scrolling right to left over a dark band at the top, in rainbow
+// letters (or one colour). p is 0..1 through the scroll.
+void scrollBanner(const char *msg, float p, uint32_t c = 0, float band = 0.6f) {
+  int len = strlen(msg);
+  float sx = lerpf(16, -4.0f * len - 1, p);
+  for (int y = 0; y < 7; y++)
+    for (int x = 0; x < W; x++) blendPx(x, y, 0x08020A, band * (y == 6 ? 0.5f : 1));
+  for (int i = 0; i < len; i++) {
+    int gx = roundf(sx) + i * 4;
+    if (gx < -3 || gx > 15) continue;
+    uint32_t col = c ? c : Adafruit_NeoPixel::ColorHSV((uint16_t)(i * 4500 + tsec * 9000), 190, 255);
+    drawGlyph(msg[i], gx, 1, col);
+  }
+}
+
+// ---- Shared fireworks: rockets that climb and burst into rings, willows
+// and two-colour peonies, each with a bright flash where it bursts ---------
+struct FwRocket { float x, y, vy, ty; uint32_t c; bool on; } fwRockets[4];
+struct FwSpark { float x, y, vx, vy, life, fade; uint32_t c; } fwSparks[120];
+struct FwFlash { float x, y, life; uint32_t c; } fwFlashes[4];
+static const uint32_t PARTY[] = {0xFF3040, 0x40FF60, 0x40A0FF, 0xFFD020, 0xFF50E0, 0x40FFF0, 0xFF8020};
+
+void fwBurst(float x, float y, uint32_t c, int kind) {
+  uint32_t c2 = PARTY[esp_random() % 7];
+  int n = kind == 1 ? 26 : 34;
+  for (auto &f : fwFlashes)
+    if (f.life <= 0) {
+      f = {x, y, 1, c};
+      break;
+    }
+  int made = 0;
+  for (auto &s : fwSparks) {
+    if (s.life > 0) continue;
+    float a = made * 6.2832f / n + rnd(-0.08f, 0.08f);
+    float v = kind == 0 ? rnd(6.2f, 6.8f) : kind == 1 ? rnd(3, 5.5f) : rnd(3.5f, 7.5f);  // ring, willow, peony
+    uint32_t col = kind == 1 ? 0xFFC050 : kind == 2 && (made & 1) ? c2 : c;
+    s = {x, y, cosf(a) * v, sinf(a) * v, 1, kind == 1 ? 0.45f : 0.75f, col};
+    if (++made >= n) break;
+  }
+}
+// Moves and draws everything; returns how brightly the bursts light the scene.
+float fwStep(float dt, bool launch, float &nextAt, float now, uint32_t &lightC) {
+  if (launch && now > nextAt) {
+    for (auto &r : fwRockets)
+      if (!r.on) {
+        r = {rnd(2.5f, 13.5f), 16, rnd(12, 16), rnd(2.5f, 6.5f), PARTY[esp_random() % 7], true};
+        break;
+      }
+    nextAt = now + rnd(0.55f, 1.0f);
+  }
+  for (auto &r : fwRockets) {
+    if (!r.on) continue;
+    r.y -= r.vy * dt;
+    addAA(r.x - 0.5f, r.y - 0.5f, 0xFFF0D0);
+    blendPx(roundf(r.x), roundf(r.y) + 1, 0xFF9040, 0.6f), blendPx(roundf(r.x), roundf(r.y) + 2, 0xA04010, 0.3f);
+    if (r.y <= r.ty) r.on = false, fwBurst(r.x, r.y, r.c, esp_random() % 3);
+  }
+  float light = 0;
+  for (auto &f : fwFlashes) {
+    if (f.life <= 0) continue;
+    f.life -= dt * 4;
+    if (f.life > 0) softGlow(f.x, f.y, 4.5f, lerpColor(f.c, 0xFFFFFF, 0.5f), f.life * 1.5f), light += f.life * 0.6f, lightC = f.c;
+  }
+  for (auto &s : fwSparks) {
+    if (s.life <= 0) continue;
+    float drag = s.fade < 0.6f ? 2.2f : 1.4f;  // willows hang and droop
+    s.vx *= 1 - drag * dt, s.vy = s.vy * (1 - drag * dt) + (s.fade < 0.6f ? 3.5f : 5) * dt;
+    s.x += s.vx * dt, s.y += s.vy * dt, s.life -= dt * s.fade;
+    if (s.life <= 0) continue;
+    float k = s.life * s.life;
+    uint32_t c = lerpColor(s.c, 0xFFFFFF, clamp01((s.life - 0.85f) * 5));
+    if (s.life < 0.35f && fwHash((uint32_t)(s.x * 7 + s.y * 13) + (uint32_t)(tsec * 20)) > 0.5f) k *= 0.3f;  // crackle as it dies
+    addAA(s.x - 0.5f, s.y - 0.5f, bScale(c, k));
+    addAA(s.x - 0.5f - s.vx * 0.07f, s.y - 0.5f - s.vy * 0.07f, bScale(s.c, k * 0.5f));
+    addAA(s.x - 0.5f - s.vx * 0.14f, s.y - 0.5f - s.vy * 0.14f, bScale(s.c, k * 0.2f));
+  }
+  return clamp01(light);
+}
+void fwReset() {
+  for (auto &s : fwSparks) s.life = 0;
+  for (auto &r : fwRockets) r.on = false;
+  for (auto &f : fwFlashes) f.life = 0;
+}
+
+// ---- New Year card: countdown over the city, midnight fireworks with the
+// new year in gold, a champagne toast with "HAPPY NEW YEAR", then a
+// fireworks finale ----------------------------------------------------------
+struct NyBubble { float x, y, v; } nyBubbles[10];
+struct NyConfetti { float x, y, v, ph; uint32_t c; } nyConfetti[16];
+
+void nyCity(float t, float light, uint32_t lightC, float flash) {
+  for (int x = 0; x < W; x++) {
+    int h = 3 + (int)(fwHash(x / 2 + 40) * 4) + (x / 2 == 3 ? 3 : 0);
+    if (x == 7) h++;  // a little spire
+    for (int y = H - h; y < H; y++) {
+      uint32_t c = lerpColor((x / 2) % 2 ? 0x2A2448 : 0x201A3A, lightC, light * 0.35f + flash * 0.3f);
+      bool win = (x % 2 == 0) && (y - (H - h)) % 2 == 1 && fwHash(x * 31 + y * 7) > 0.55f;
+      if (win) c = lerpColor(0x705018, 0xFFD060, 0.5f + 0.5f * sinf(t * 0.7f + x * 3 + y));
+      fb[y][x] = c;
+    }
+  }
+}
+void nyFlute(float x, float tilt, float fill) {
+  // A champagne flute: a tall bowl of fizz on a thin stem.
+  int ix = roundf(x);
+  for (int y = 5; y <= 10; y++)
+    for (int dx = 0; dx < 3; dx++) {
+      int px = ix + dx + (y < 7 ? (int)roundf(tilt) : 0);
+      bool wall = dx != 1 || y == 10;
+      uint32_t c = y >= 11 - fill * 5 ? lerpColor(0xE8B030, 0xFFE890, (y - 5) / 6.0f * 0.5f + 0.25f) : 0x2A3050;
+      if (wall && !(y >= 11 - fill * 5)) c = 0x8090B8;
+      blendPx(px, y, c, wall ? 0.85f : 0.95f);
+    }
+  blendPx(ix, 5, 0xE0F0FF, 0.7f);  // a glint on the rim
+  for (int y = 11; y <= 13; y++) blendPx(ix + 1, y, 0xA0B0D0, 0.85f);
+  for (int dx = 0; dx < 3; dx++) blendPx(ix + dx, 14, 0xB0C0E0, 0.85f);
+}
+
+void fxNewYear() {
+  // The card opens on the old year for 2 s, then counts down to the new one.
+  const float LEN = 26, INTRO = 2;
+  static int lastCycle = -1;
+  static bool boomed;
+  static float nextRocket;
+  float t = tsec, dt = min(sdt(), 0.05f), p = pmod(t, LEN + INTRO) - INTRO;
+  int cyc = (int)(t / (LEN + INTRO));
+  if (fxFresh || cyc != lastCycle) {
+    lastCycle = cyc, boomed = false, nextRocket = 4.6f;
+    fwReset();
+    for (auto &c : nyConfetti) c.y = 99;
+    for (auto &b : nyBubbles) b = {rnd(0, 3), rnd(6, 11), rnd(1.5f, 3)};
+  }
+  // The year comes from the panel's internet clock, so it moves on by itself
+  // every year. From July on the card counts down to next year (e.g. 2026 ->
+  // 2027); from January to June it replays the year that just began.
+  time_t now = time(nullptr);
+  struct tm tmv;
+  localtime_r(&now, &tmv);
+  int year = tmv.tm_year + 1900;
+  if (year < 2024) year = 2027;  // only until the clock has been set
+  else if (tmv.tm_mon >= 6) year++;
+  char ys[6], old[6];
+  snprintf(ys, sizeof(ys), "%d", year % 10000);
+  snprintf(old, sizeof(old), "%d", (year - 1) % 10000);
+  bool toast = p >= 12.5f && p < 19.5f;
+  float flash = p > 4 && p < 4.6f ? 1 - (p - 4) / 0.6f : 0;
+  uint32_t lightC = 0xFFFFFF;
+
+  if (!toast) {
+    // ---- The city: countdown, midnight and fireworks ----
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) fb[y][x] = lerpColor(lerpColor(0x050320, 0x26144E, y / 15.0f), 0xFFF0D0, flash * 0.7f);
+    for (int i = 0; i < 9; i++) {
+      int sx = fwHash(i * 11 + 500) * 16, sy = fwHash(i * 11 + 501) * 9;
+      blendPx(sx, sy, 0xD0D8FF, 0.25f + 0.35f * (0.5f + 0.5f * sinf(t * 2 + i * 1.7f)));
+    }
+    if (p >= 4 && !boomed) {
+      boomed = true;
+      fwBurst(4.5f, 6, 0xFFD040, 0), fwBurst(11.5f, 5.5f, 0xFF4080, 2);
+      for (auto &c : nyConfetti) c = {rnd(0, 16), rnd(-10, -1), rnd(1.5f, 3), rnd(0, 6.28f), PARTY[esp_random() % 7]};
+    }
+    float light = fwStep(dt, p > 4.6f && p < LEN - 1.5f && !(p > 11.5f && p < 20), nextRocket, p, lightC);
+    nyCity(t, light, lightC, flash);
+    // The old year, in cool silver, fading away as the countdown begins.
+    if (p < 1.2f) {
+      float a = clamp01((p + INTRO) / 0.5f) * clamp01((1.2f - p) / 0.5f);
+      for (int i = 0; i < 4; i++)
+        drawGlyph(old[i], i * 4, 1, lerpColor(0x9098C0, 0xE0E8FF, 0.5f + 0.5f * sinf(t * 2 - i)), 1, a);
+    }
+    // Countdown: big numbers that pop in, with a ring of light on each beat.
+    if (p >= 1 && p < 4) {
+      int n = 3 - (int)(p - 1);
+      float f = (p - 1) - (int)(p - 1);
+      float a = f < 0.12f ? f / 0.12f : 1 - clamp01((f - 0.65f) / 0.35f);
+      float rr = 2 + f * 9;
+      for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+          float d = sqrtf(sqf(x + 0.5f - 8) + sqf(y + 0.5f - 7));
+          blendPx(x, y, 0xFFC060, clamp01(1 - fabsf(d - rr)) * (1 - f) * 0.35f);
+        }
+      softGlow(8, 7, 6, 0x402010, a);
+      drawGlyph('0' + n, 5, 2, lerpColor(0xFFFFFF, 0xFFC040, f), 2, a);
+    }
+    // The year in shimmering gold, with a sparkle running along it.
+    if (p >= 4.1f) {
+      float a = clamp01((p - 4.1f) / 0.5f) * clamp01((LEN - 0.5f - p) / 0.8f);
+      for (int i = 0; i < 4; i++) {
+        float sh = 0.5f + 0.5f * sinf(t * 4 - i * 0.9f);
+        drawGlyph(ys[i], i * 4, 1, lerpColor(0xFF9810, 0xFFF4C0, sh), 1, a);
+      }
+      float sp = pmod(t * 6, 22) - 3;
+      if (sp >= 0 && sp < 16) blendPx(roundf(sp), 1 + (int)(fwHash((int)(t * 6)) * 5), 0xFFFFFF, a);
+    }
+  } else {
+    // ---- The toast: two flutes clink, bubbles rise, "HAPPY NEW YEAR" ----
+    float q = p - 12.5f;
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x1A0C30, 0x3A1A3A, y / 15.0f);
+    for (int i = 0; i < 7; i++) {  // warm party lights, out of focus
+      float bx = fwHash(i * 9 + 50) * 16, by = 4 + fwHash(i * 9 + 51) * 11;
+      softGlow(bx, by, 2.2f, i % 2 ? 0x503810 : 0x401838, 0.5f + 0.5f * sinf(t * 1.3f + i));
+    }
+    float meet = ease(clamp01((q - 0.4f) / 1.2f)) - 0.25f * ease(clamp01((q - 2) / 0.6f));
+    float lx = lerpf(-4, 4.5f, meet), rx = lerpf(17, 8.5f, meet);
+    float tilt = clamp01((q - 0.8f) / 0.8f);
+    nyFlute(lx, tilt, 0.75f);
+    nyFlute(rx, -tilt, 0.75f);
+    // Bubbles fizz up in both glasses.
+    for (int i = 0; i < 10; i++) {
+      NyBubble &b = nyBubbles[i];
+      b.y -= b.v * dt;
+      if (b.y < 6) b.y = 10.5f, b.x = rnd(0, 3);
+      float gx = (i < 5 ? lx : rx) + 0.5f + b.x * 0.6f;
+      blendPx(roundf(gx), roundf(b.y), 0xFFF8D0, 0.7f);
+    }
+    // Clink! A burst of sparkle where the rims touch.
+    float ck = q - 1.6f;
+    if (ck > 0 && ck < 1.2f) {
+      float a = 1 - ck / 1.2f, cxp = (lx + rx) / 2 + 1.5f;
+      softGlow(cxp, 5, 3.5f, 0xFFE0A0, a * 1.2f);
+      for (int k = 0; k < 8; k++) {
+        float an = k * 0.785f, r = 1 + ck * 4;
+        addAA(cxp + cosf(an) * r - 0.5f, 5 + sinf(an) * r - 0.5f, bScale(0xFFF0C0, a));
+      }
+    }
+    if (q > 1.8f && q < 6.8f) scrollBanner("HAPPY NEW YEAR!", (q - 1.8f) / 5, 0, 0.45f);
+    float f = clamp01(min(q / 0.4f, (7 - q) / 0.5f));  // fade in and out of the toast
+    if (f < 1) fadeAll(f * 255, f * 255, f * 255);
+  }
+  // Confetti after midnight.
+  for (auto &c : nyConfetti) {
+    if (c.y > 20 || toast) continue;
+    c.y += c.v * dt, c.ph += dt * 5;
+    blendPx(roundf(c.x + 0.8f * sinf(c.ph * 0.5f)), roundf(c.y), c.c, 0.4f + 0.5f * fabsf(sinf(c.ph)));
+    if (c.y > 16 && p < 10) c.y = rnd(-4, -1), c.x = rnd(0, 16);
+  }
+  gammaAll();
+}
+
+// ---- Birthday card: the lights are off and the candles are lit one by
+// one. A wish twinkles, a puff of breath blows them out, then the lights
+// come on, party poppers burst and "HAPPY BIRTHDAY!" scrolls by ----------
+struct BdBit { float x, y, vx, vy, life; uint32_t c; } bdBits[48];
+
+void fxBirthday() {
+  const float LEN = 22;
+  static int lastCycle = -1;
+  static bool popped;
+  float t = tsec, dt = min(sdt(), 0.05f), p = pmod(t, LEN);
+  int cyc = (int)(t / LEN);
+  static const uint32_t COL[] = {0xFF3050, 0x40A0FF, 0xFFD020, 0x40E060, 0xC050FF, 0xFF8020};
+  if (fxFresh || cyc != lastCycle) {
+    lastCycle = cyc, popped = false;
+    for (auto &b : bdBits) b.life = 0;
+  }
+  const int CX[3] = {5, 8, 11};
+  // Candles: lit one by one, then blown out in turn.
+  float fl[3];
+  for (int i = 0; i < 3; i++) {
+    float on = 0.6f + i * 0.45f, off = 7.6f + i * 0.25f;
+    fl[i] = clamp01((p - on) / 0.25f) * (p < off ? 1 : 0);
+  }
+  float lit = (fl[0] + fl[1] + fl[2]) / 3;
+  // The room light: dark at first, on after the candles go out, off at the end.
+  float room = clamp01((p - 8.7f) / 0.3f) * clamp01((LEN - 0.4f - p) / 0.6f);
+  for (int y = 0; y < 14; y++)
+    for (int x = 0; x < W; x++) {
+      uint32_t wall = (x + y) % 4 == 0 && y % 2 == 0 ? 0x6A2858 : 0x5A2050;  // dotty wallpaper
+      uint32_t dark = lerpColor(0x0C0410, 0x3A1408, lit * clamp01(1 - sqrtf(sqf(x - 8) + sqf(y - 6)) / 10));
+      fb[y][x] = lerpColor(dark, wall, room);
+    }
+  for (int y = 14; y < H; y++)
+    for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x1A0C06, (x + y) % 5 ? 0x7A4420 : 0x5A3010, max(room, lit * 0.5f));
+  // Balloons bobbing at the sides, tied to the table.
+  struct { float x, y; uint32_t c; } BL[2] = {{1.8f, 4 + 0.6f * sinf(t * 1.3f)}, {14.2f, 3.5f + 0.6f * sinf(t * 1.1f + 2)}};
+  BL[0].c = 0xFF3060, BL[1].c = 0x40A0FF;
+  float bk = max(room, lit * 0.6f);
+  for (auto &b : BL) {
+    for (int y = (int)b.y - 3; y <= (int)b.y + 3; y++)
+      for (int x = (int)b.x - 2; x <= (int)b.x + 2; x++) {
+        float d = sqf((x + 0.5f - b.x) / 1.6f) + sqf((y + 0.5f - b.y) / 2.1f);
+        if (d > 1.2f) continue;
+        uint32_t c = lerpColor(bScale(b.c, 0.5f), b.c, clamp01(0.7f - (x + 0.5f - b.x) * 0.3f - (y + 0.5f - b.y) * 0.25f));
+        if (sqf(x + 0.5f - (b.x - 0.6f)) + sqf(y + 0.5f - (b.y - 0.9f)) < 0.35f) c = lerpColor(c, 0xFFFFFF, 0.7f);
+        blendPx(x, y, bScale(c, 0.25f + 0.75f * bk), clamp01((1.2f - d) * 3));
+      }
+    for (int y = (int)(b.y + 2.3f); y < 14; y++) blendPx(roundf(b.x + 0.4f * sinf(t * 2 + y)), y, 0xB0A0B0, 0.4f * bk + 0.1f);
+  }
+  // The cake: two tiers on the table, iced, dripping and sprinkled.
+  float ck = 0.35f + 0.65f * max(room, lit * 0.85f);
+  for (int y = 10; y <= 14; y++)
+    for (int x = 2; x <= 14; x++) {
+      uint32_t c = y == 12 ? 0xE85890 : 0xFF80B0;
+      if (x == 2 || x == 14) c = bScale(c, 0.75f);
+      if (y != 12 && fwHash(x * 13 + y * 7 + 900) > 0.78f) c = COL[(x + y) % 6];
+      fb[y][x] = bScale(c, ck);
+    }
+  for (int x = 2; x <= 14; x++) fb[10][x] = bScale(0xFFF4F0, ck);
+  for (int x : {3, 6, 10, 13}) fb[11][x] = bScale(0xFFF4F0, ck);
+  for (int y = 8; y <= 9; y++)
+    for (int x = 4; x <= 12; x++) fb[y][x] = bScale(y == 8 ? 0xFFF8F4 : ((x % 2) ? 0xFFE0EC : 0xFFB0D0), ck);
+  // Candles and their flames; the flames bend away from the puff.
+  float puff = clamp01((p - 7.2f) / 0.4f) * (p < 8.6f ? 1 : 0);
+  for (int i = 0; i < 3; i++) {
+    int x = CX[i];
+    for (int y = 5; y <= 7; y++) fb[y][x] = bScale((y + i) % 2 ? 0x60C0FF : 0xFFFFFF, max(ck, 0.6f));
+    if (fl[i] > 0) {
+      float f = fl[i] * (0.82f + 0.18f * sinf(t * 17 + i * 5) * sinf(t * 7.3f + i));
+      int lean = puff > 0.3f ? 1 : 0;
+      softGlow(x, 3.6f, 4, 0x903810, f * 0.9f);
+      blendPx(x, 4, lerpColor(0xFF7010, 0xFFF4B0, f), f);
+      blendPx(x + lean, 3, 0xFF9020, f * (0.8f + 0.2f * sinf(t * 11 + i)));
+      if (sinf(t * 9 + i * 2) > 0.2f) blendPx(x + lean, 2, 0xFF5010, f * 0.5f);
+    } else if (p > 7.6f && p < 11) {  // a curl of smoke
+      float age = p - (7.6f + i * 0.25f);
+      if (age > 0 && age < 2.2f) blendPx(roundf(x + 0.7f * sinf(age * 5)), roundf(3.5f - age * 2.2f), 0x9A90A0, 0.65f * (1 - age / 2.2f));
+    }
+  }
+  // Make a wish: twinkles drift around the candles.
+  if (p > 2.2f && p < 7)
+    for (int i = 0; i < 4; i++) {
+      float a = t * 1.2f + i * 1.57f;
+      float tw = 0.5f + 0.5f * sinf(t * 5 + i * 2);
+      blendPx(roundf(8 + 5.5f * cosf(a)), roundf(3.5f + 2 * sinf(a)), 0xFFF0C0, tw * 0.8f);
+    }
+  // The puff: wavy lines of breath sweeping in from the left.
+  if (puff > 0)
+    for (int k = 0; k < 3; k++) {
+      float hx = (p - 7.2f) * 16 - k * 3;
+      for (int j = 0; j < 3; j++) blendPx(roundf(hx - j), 3 + k + (int)(0.6f * sinf(hx + j)), 0xD0E0FF, 0.45f * (1 - j / 3.0f));
+    }
+  // Party poppers burst from both corners when the lights come on.
+  if (p > 8.8f && !popped) {
+    popped = true;
+    for (int i = 0; i < 48; i++) {
+      bool left = i & 1;
+      float a = left ? rnd(-1.45f, -0.75f) : rnd(-2.4f, -1.7f), v = rnd(8, 15);
+      bdBits[i] = {left ? 0.5f : 15.5f, 14, cosf(a) * v, sinf(a) * v, 1, COL[esp_random() % 6]};
+    }
+  }
+  for (auto &b : bdBits) {
+    if (b.life <= 0) continue;
+    b.vx *= 1 - 1.8f * dt, b.vy = b.vy * (1 - 1.8f * dt) + 5 * dt;
+    b.x += b.vx * dt, b.y += b.vy * dt, b.life -= dt * 0.14f;
+    if (b.y < 16) blendPx(roundf(b.x + 0.5f * sinf(t * 4 + b.y)), roundf(b.y), b.c, min(1.0f, b.life * 2) * (0.6f + 0.4f * sinf(t * 9 + b.x * 3)));
+  }
+  // Bunting overhead, then the message.
+  bool message = p > 9.3f && p < 17;
+  if (!message && room > 0) {
+    for (int x = 0; x < W; x++) blendPx(x, roundf(0.3f + 1.2f * sinf(PI * x / 15.0f)), 0xE0D0C0, 0.6f * room);
+    for (int i = 0; i < 4; i++) {
+      int fx = 2 + i * 4, fy = roundf(0.3f + 1.2f * sinf(PI * fx / 15.0f)) + 1;
+      uint32_t c = COL[(i + 1) % 6];
+      blendPx(fx - 1, fy, c, room), blendPx(fx, fy, c, room), blendPx(fx + 1, fy, c, room), blendPx(fx, fy + 1, c, room);
+    }
+  }
+  if (message) scrollBanner("HAPPY BIRTHDAY!", (p - 9.3f) / 7.7f);
+  gammaAll();
+}
+
+// ---- Anniversary card: under a soft starry sky with rose petals falling,
+// two gold rings roll in, spin and link together with a sparkle. A heart
+// glows behind them, "HAPPY ANNIVERSARY" scrolls by, then "LOVE" ---------
+struct AnPetal { float x, y, v, ph; } anPetals[10];
+
+// A gold ring seen at an angle: spin 0 shows its face, PI/2 shows its edge.
+void anRing(float cx, float cy, float R, float spin, bool diamond, float t, float alpha) {
+  float rx = max(0.6f, R * fabsf(cosf(spin))), ry = R;
+  for (int y = (int)(cy - ry - 2); y <= (int)(cy + ry + 2); y++)
+    for (int x = (int)(cx - rx - 2); x <= (int)(cx + rx + 2); x++) {
+      float dx = (x + 0.5f - cx) / rx, dy = (y + 0.5f - cy) / ry, d = sqrtf(dx * dx + dy * dy);
+      float band = fabsf(d - 1) * min(rx + 0.4f, ry);
+      blendPx(x, y, 0x10040A, clamp01(1.9f - band) * 0.7f * alpha);  // a dark edge so the gold stands out
+      float a = clamp01(1.3f - band * 1.2f);
+      if (a <= 0) continue;
+      float lit = clamp01(0.55f - dx * 0.35f - dy * 0.45f + 0.25f * sinf(spin * 2));
+      blendPx(x, y, lerpColor(0xD08A18, 0xFFF4B0, lit), a * alpha);
+    }
+  if (diamond) {  // a sparkling stone on top
+    int sx = roundf(cx - 0.5f), sy = roundf(cy - ry - 1.4f);
+    blendPx(sx, sy, 0xC8F0FF, alpha);
+    float tw = sinf(t * 3.1f);
+    if (tw > 0.6f) {
+      float k = (tw - 0.6f) / 0.4f * alpha;
+      blendPx(sx - 1, sy, 0xFFFFFF, k), blendPx(sx + 1, sy, 0xFFFFFF, k);
+      blendPx(sx, sy - 1, 0xFFFFFF, k), blendPx(sx, sy + 1, 0xFFFFFF, k * 0.5f);
+    }
+  }
+}
+
+void fxAnniversary() {
+  const float LEN = 24;
+  float t = tsec, dt = min(sdt(), 0.05f), p = pmod(t, LEN);
+  if (fxFresh)
+    for (auto &pt : anPetals) pt = {rnd(0, 16), rnd(-16, 16), rnd(1.2f, 2.2f), rnd(0, 6.28f)};
+  // A soft night sky, plum above and rose at the bottom, with twinkling stars.
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x1A0828, 0x5A1840, y / 15.0f);
+  for (int i = 0; i < 10; i++) {
+    int sx = fwHash(i * 13 + 700) * 16, sy = fwHash(i * 13 + 701) * 12;
+    blendPx(sx, sy, 0xFFE8F0, 0.2f + 0.4f * (0.5f + 0.5f * sinf(t * 1.7f + i * 2.3f)));
+  }
+  // The heart that glows behind the rings once they meet, beating softly.
+  float hk = clamp01((p - 5.6f) / 1.2f) * clamp01((LEN - 0.8f - p) / 1);
+  if (hk > 0) {
+    float beat = 1 + 0.05f * sinf(t * 4.2f);
+    softGlow(8, 8.5f, 8, 0x501028, hk);
+    drawHeart(8, 8.8f, 5.6f * beat, 0xB01838, hk * 0.6f, true);
+  }
+  // The rings roll in from both sides, spinning, and slow as they link.
+  float m = ease(clamp01((p - 0.5f) / 4.5f));
+  float spinL = (1 - m) * 14 + 0.5f, spinR = -(1 - m) * 14 - 0.5f;
+  float bob = p > 5 ? 0.5f * sinf(t * 1.6f) : 0;
+  // They settle a little lower while the message scrolls above them.
+  float ringsY = 8.6f + 1.4f * clamp01((p - 9.6f) / 0.6f) * (1 - clamp01((p - 18.2f) / 0.6f)) + bob;
+  float lx = lerpf(-5, 6.4f, m), rx = lerpf(21, 9.6f, m);
+  float ringA = 1 - clamp01((p - 18.5f) / 0.8f);  // they fade away before "LOVE"
+  if (ringA > 0) {
+    anRing(lx, ringsY + 0.4f, 2.7f, spinL, false, t, ringA);
+    anRing(rx, ringsY - 0.2f, 2.9f, spinR, true, t, ringA);
+  }
+  // The moment they link: a burst of sparkles.
+  float lk = p - 5;
+  if (lk > 0 && lk < 1.5f) {
+    float a = 1 - lk / 1.5f;
+    softGlow(8, 8.5f, 5, 0xFFE0B0, a * 1.3f);
+    for (int k = 0; k < 10; k++) {
+      float an = k * 0.628f + 0.3f, r = 1.5f + lk * 6;
+      addAA(8 + cosf(an) * r - 0.5f, 8.5f + sinf(an) * r - 0.5f, bScale(k % 2 ? 0xFFF0C0 : 0xFF90C0, a));
+    }
+  }
+  // "LOVE" in the heart at the end.
+  if (p > 19 && p < LEN - 0.6f) {
+    float a = clamp01((p - 19) / 0.6f) * clamp01((LEN - 0.6f - p) / 0.6f);
+    const char *w = "LOVE";
+    for (int i = 0; i < 4; i++) drawGlyph(w[i], i * 4, 6, lerpColor(0xFFFFFF, 0xFFC0D8, 0.5f + 0.5f * sinf(t * 3 - i)), 1, a);
+  }
+  // Rose petals drift down, fluttering.
+  for (auto &pt : anPetals) {
+    pt.y += pt.v * dt, pt.ph += dt * 3;
+    if (pt.y > 17) pt.y = rnd(-4, -1), pt.x = rnd(0, 16);
+    float x = pt.x + 1.2f * sinf(pt.ph * 0.6f);
+    blendPx(roundf(x), roundf(pt.y), lerpColor(0xFF4070, 0xFFA0C0, 0.5f + 0.5f * sinf(pt.ph)), 0.75f);
+  }
+  if (p > 10.2f && p < 18.4f) scrollBanner("HAPPY ANNIVERSARY *", (p - 10.2f) / 8.2f, 0xFFD8E8, 0.5f);
+  gammaAll();
+}
