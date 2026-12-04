@@ -549,11 +549,7 @@ void fxSunset() {
     }
 }
 
-void fxBreathe() {
-  float v = 0.5f - 0.5f * cosf(tsec * 1.5f);
-  uint8_t s = (0.04f + 0.96f * v * v) * 255;
-  fill(scale(cfg.color, s, s, s));
-}
+// fxBreathe lives in calm.h.
 
 // ---- Lively effects ---------------------------------------------------------
 // Warp flight: stars streak past, with a faint nebula and the odd hyperspace jump.

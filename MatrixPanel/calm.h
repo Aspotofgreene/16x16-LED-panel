@@ -1721,3 +1721,68 @@ void fxAnniversary() {
   if (p > 10.2f && p < 18.4f) scrollBanner("HAPPY ANNIVERSARY *", (p - 10.2f) / 8.2f, 0xFFD8E8, 0.5f);
   gammaAll();
 }
+
+// ---- Breathe: a soft glow in your chosen colour breathes slowly in and out.
+// Breathing in, light gathers into the middle and little motes of light are
+// drawn inwards; it holds for a moment with a shimmer, then breathing out, the
+// glow eases away and sends a gentle ring rippling out to the edges. Slowly
+// swirling shades of the colour drift behind the whole time. ---------------
+void fxBreathe() {
+  float t = tsec;
+  const float IN = 3.6f, HOLD = 0.9f, OUT = 4.6f, REST = 0.7f, CYC = IN + HOLD + OUT + REST;
+  float p = pmod(t, CYC), b;
+  if (p < IN) b = smooth01(p / IN);
+  else if (p < IN + HOLD) b = 1;
+  else if (p < IN + HOLD + OUT) b = 1 - smooth01((p - IN - HOLD) / OUT);
+  else b = 0;
+  uint32_t c = cfg.color;
+  uint32_t r = c >> 16 & 255, g = c >> 8 & 255, bl = c & 255;
+  if (r + g + bl < 60) c = 0x5674DA, r = 0x56, g = 0x74, bl = 0xDA;  // too dark to glow
+  // Two neighbouring shades of the colour for the swirling background.
+  uint32_t shadeA = lerpColor(c, (g << 16) | (bl << 8) | r, 0.35f);
+  uint32_t shadeB = lerpColor(c, (bl << 16) | (r << 8) | g, 0.35f);
+  const float CX = 7.5f, CY = 7.5f;
+  float R = 2.8f + 3.4f * b;  // the glow's size
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      float n = vnoise(x * 0.22f + t * 0.12f, y * 0.22f - t * 0.07f);
+      float m = vnoise(x * 0.15f - t * 0.05f + 9, y * 0.15f + t * 0.09f + 4);
+      float d = sqrtf(sqf(x - CX) + sqf(y - CY));
+      float lvl = 0.12f + 0.24f * m + 0.18f * b * clamp01(1 - d / 11);
+      fb[y][x] = bScale(lerpColor(shadeA, shadeB, n), lvl);
+      // The glow itself, whiter in the middle at the top of the breath.
+      float core = clamp01(1 - d / R);
+      core *= core;
+      if (core > 0) fb[y][x] = lerpColor(fb[y][x], lerpColor(c, 0xFFFFFF, core * 0.4f * b), core * (0.65f + 0.33f * b));
+    }
+  softGlow(CX, CY, R + 3, c, 0.2f + 0.3f * b);
+  // The ring sent out on each breath out.
+  float e = p - IN - HOLD;
+  if (e >= 0 && e < 3.4f) {
+    float rr = 3 + e * 3.1f, a = (1 - e / 3.4f) * 0.5f;
+    uint32_t rc = lerpColor(c, 0xFFFFFF, 0.35f);
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) {
+        float d = sqrtf(sqf(x - CX) + sqf(y - CY));
+        blendPx(x, y, rc, clamp01(1 - fabsf(d - rr) * 1.1f) * a);
+      }
+  }
+  // Motes of light circling slowly, drawn in as it breathes in.
+  uint32_t mc = lerpColor(c, 0xFFFFFF, 0.6f);
+  for (int i = 0; i < 12; i++) {
+    float h1 = fwHash(i * 13 + 701), h2 = fwHash(i * 13 + 702);
+    float a = i * 2.4f + t * (0.12f + 0.12f * h1) * (i % 2 ? 1 : -1);
+    float rad = (4.5f + 3.5f * h2) * (1 - 0.6f * b) + 0.4f * sinf(t * 0.7f + i);
+    float tw = 0.5f + 0.5f * sinf(t * (1.3f + h1) + i * 1.9f);
+    blendPx(roundf(CX + rad * cosf(a)), roundf(CY + rad * sinf(a)), mc, 0.3f + 0.45f * tw);
+  }
+  // A shimmer of sparkles at the top of the breath.
+  if (p >= IN - 0.3f && p < IN + HOLD + 0.3f) {
+    float k = clamp01(1 - fabsf(p - IN - HOLD / 2) / (HOLD / 2 + 0.3f));
+    for (int i = 0; i < 4; i++) {
+      float a = t * 1.6f + i * 1.571f;
+      blendPx(roundf(CX + (R - 0.5f) * cosf(a)), roundf(CY + (R - 0.5f) * sinf(a)), 0xFFFFFF, k * 0.85f);
+    }
+  }
+  gammaAll();
+}
