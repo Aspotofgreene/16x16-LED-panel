@@ -55,7 +55,7 @@ enum Effect {
 #define PL_CLOCK       200
 #define PL_TEXT        201
 #define PL_IMG         210    // + picture slot
-#define MAX_PL         64
+#define MAX_PL         128    // room for every effect, the clock, text and all pictures
 
 Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
 WebServer server(80);
