@@ -96,6 +96,19 @@ small{color:var(--mut)}
   <label>Password</label><input type="password" id="pass">
   <p><button id="wsave">Save and restart</button></p>
  </div>
+ <div class="card"><h3>Panels</h3>
+  <small>One 16x16 panel, or four chained into a 32x32 square. Set this to match what's plugged in.</small>
+  <div class="row" style="margin-top:10px"><button id="p1">1 panel</button><button id="p4">4 panels</button></div>
+  <label>Power supply</label>
+  <select id="psu"><option value="2">2 A</option><option value="3">3 A (typical USB-C)</option><option value="4">4 A</option><option value="5">5 A</option><option value="8">8 A</option><option value="10">10 A</option><option value="15">15 A</option><option value="20">20 A</option><option value="30">30 A</option></select>
+  <small>The LEDs are kept to about two-thirds of this so the supply never overloads. Four panels need a bigger supply (10 A or more) to be bright.</small>
+  <div id="tiles">
+   <label>Where each panel sits</label>
+   <small>Tap "Test panels": each panel shows its number in the chain (1 is the one wired to the board). Set where you see each number, then turn any number that's sideways or upside down until it's upright. Each panel should have a red line along its top and green down its left. If one panel's number looks scrambled, fix "Panel layout" below first (it applies to all four).</small>
+   <div id="tilerows"></div>
+   <p><button id="ttest">Test panels</button></p>
+  </div>
+ </div>
  <div class="card"><h3>Panel layout</h3>
   <small>Tap "Test pattern". The <b style="color:#f44">red</b> line should run along the top, the <b style="color:#4f4">green</b> line down the left side, with a white dot in the top-left corner. If not, change these until it is. (Set Rotation to Upright first.)</small>
   <label>First LED (where the data wire enters, seen from the front)</label>
@@ -147,6 +160,9 @@ function render(){
   $('#timeinfo').textContent=S.time?'Panel time: '+S.time:'Time not set yet. Reload this page to send your phone\'s time.';
   $('#net').textContent=S.net;
   $('#corner').value=S.corner;$('#rot').value=S.rot||0;$('#vertical').value=S.vertical?1:0;$('#serp').checked=!!S.serp;
+  const four=S.panels==4;$('#p1').classList.toggle('on',!four);$('#p4').classList.toggle('on',four);
+  $('#tiles').style.display=four?'':'none';if(S.psu)$('#psu').value=S.psu;
+  if(S.tpos)for(let k=0;k<4;k++){$('#tp'+k).value=S.tpos[k];$('#tr'+k).value=S.trot[k]}
 }
 
 // Tabs: opening Clock or Text shows it on the panel.
@@ -245,12 +261,23 @@ $('#wsave').onclick=async()=>{const ssid=$('#ssid').value.trim();if(!ssid){alert
   await post('/api/wifi',{ssid,pass:$('#pass').value});
   alert('Saved. The panel is restarting and will scroll its new address. Reconnect your phone to your normal Wi-Fi and open http://matrix.local')};
 function testPattern(){const out=[];for(let i=0;i<256;i++){const x=i%16,y=i>>4;out.push(i==0?'#ffffff':y==0?'#ff0000':x==0?'#00ff00':'#000000')}setAll(out)}
-$('#test').onclick=testPattern;
-$('#corner').onchange=e=>set({corner:e.target.value}).then(testPattern);
+const testNow=()=>S.panels==4?set({tiletest:1}):testPattern();
+$('#test').onclick=testNow;
+// Four panels: where each one sits and how it's turned.
+$('#tilerows').innerHTML=[0,1,2,3].map(k=>'<label>Panel '+(k+1)+(k?'':' (wired to the board)')+'</label><div class="row">'+
+  '<select id="tp'+k+'" class="tp"><option value="0">Top left</option><option value="1">Top right</option><option value="2">Bottom left</option><option value="3">Bottom right</option></select>'+
+  '<select id="tr'+k+'" class="tr"><option value="0">Upright</option><option value="1">Turn 90&deg;</option><option value="2">Turn 180&deg;</option><option value="3">Turn 270&deg;</option></select></div>').join('');
+const sendTiles=()=>set({tpos:[0,1,2,3].map(k=>$('#tp'+k).value).join(','),trot:[0,1,2,3].map(k=>$('#tr'+k).value).join(',')});
+$$('.tp,.tr').forEach(e=>e.onchange=sendTiles);
+$('#ttest').onclick=()=>set({tiletest:1});
+$('#p1').onclick=()=>set({panels:1});
+$('#p4').onclick=()=>{if(S.psu<8&&!confirm('Four panels on a '+S.psu+' A supply will look dim. Set "Power supply" to your new supply\'s rating after switching. Switch to 4 panels?'))return;set({panels:4})};
+$('#psu').onchange=e=>set({psu:e.target.value});
+$('#corner').onchange=e=>set({corner:e.target.value}).then(testNow);
 $('#rot').onchange=e=>set({rot:e.target.value});
 $('#rotnext').onclick=()=>set({rot:((+S.rot||0)+1)%4});
-$('#vertical').onchange=e=>set({vertical:e.target.value}).then(testPattern);
-$('#serp').onchange=e=>set({serp:e.target.checked?1:0}).then(testPattern);
+$('#vertical').onchange=e=>set({vertical:e.target.value}).then(testNow);
+$('#serp').onchange=e=>set({serp:e.target.checked?1:0}).then(testNow);
 
 draw();
 // Open on the tab matching what the panel is showing, without changing it.

@@ -21,9 +21,13 @@
 #define W              16
 #define H              16
 #define NUM_LEDS       (W * H)
-// Estimated current cap for the LEDs. A full-white 16x16 panel can pull ~15 A,
-// far more than a USB-C supply gives. 2000 mA is safe for a 3 A supply.
-#define POWER_LIMIT_MA 2000
+// The LEDs' current is capped at about two-thirds of the power supply's rating
+// (set on the web page). A full-white 16x16 panel can pull ~15 A, far more than
+// a USB-C supply gives: a 3 A supply caps the LEDs at 2000 mA.
+#define PSU_AMPS_DEFAULT 3
+// Four panels can be chained into a 32x32 square (a setting on the web page).
+// Effects still draw on a 16x16 canvas, which is scaled up 2x for four panels.
+#define MAX_LEDS       (NUM_LEDS * 4)
 
 // Small boards with chip antennas often fail to broadcast at full power.
 #define TX_POWER       WIFI_POWER_8_5dBm
@@ -57,7 +61,7 @@ enum Effect {
 #define PL_IMG         210    // + picture slot
 #define MAX_PL         128    // room for every effect, the clock, text and all pictures
 
-Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel strip(MAX_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
 WebServer server(80);
 DNSServer dns;
 Preferences prefs;
@@ -72,7 +76,12 @@ struct Config {
   uint8_t corner;          // where pixel 0 sits: 0 TL, 1 TR, 2 BL, 3 BR
   uint8_t rotate;          // turns the picture clockwise in 90-degree steps (0-3)
   bool vertical, serpentine;
+  uint8_t panels;          // 1, or 4 chained into a 32x32 square
+  uint8_t tilePos[4];      // where each panel in the chain sits: 0 TL, 1 TR, 2 BL, 3 BR
+  uint8_t tileRot[4];      // how each panel is turned, in 90-degree steps
+  uint8_t psuAmps;         // the power supply's rating, for the current cap
 } cfg;
+uint32_t tileTestUntil = 0;  // while set, four panels show their numbers instead
 
 uint32_t fb[H][W];           // frame buffer, 0xRRGGBB, (0,0) = top-left
 uint8_t imgBuf[IMG_BYTES];
@@ -104,18 +113,64 @@ int bagLen = 0, bagPos = 0;
 bool textPassDone = false;
 
 // ---- Pixel helpers ----------------------------------------------------------
-uint16_t ledIndex(int x, int y) {
-  for (int r = 0; r < cfg.rotate; r++) {
+// Turns (x, y) clockwise on an n x n square, in 90-degree steps.
+inline void turnXY(int &x, int &y, int n, int turns) {
+  for (int r = 0; r < turns; r++) {
     int t = x;
-    x = W - 1 - y;
+    x = n - 1 - y;
     y = t;
   }
+}
+// The LED number of (x, y) within one panel, from its wiring settings.
+uint16_t wireIndex(int x, int y) {
   if (cfg.corner & 1) x = W - 1 - x;
   if (cfg.corner & 2) y = H - 1 - y;
   int major = cfg.vertical ? x : y;
   int minor = cfg.vertical ? y : x;
   if (cfg.serpentine && (major & 1)) minor = W - 1 - minor;
   return major * W + minor;
+}
+uint16_t ledIndex(int x, int y) {
+  turnXY(x, y, W, cfg.rotate);
+  return wireIndex(x, y);
+}
+// Four panels: (X, Y) on the 32x32 square. Also says which panel in the chain
+// it lands on and where on that panel, for the panel test.
+int tK, tLX, tLY;
+uint16_t ledIndex4(int X, int Y) {
+  turnXY(X, Y, 2 * W, cfg.rotate);
+  int pos = (Y >= H ? 2 : 0) + (X >= W ? 1 : 0), k = 0;
+  while (k < 3 && cfg.tilePos[k] != pos) k++;
+  int lx = X % W, ly = Y % H;
+  tK = k, tLX = lx, tLY = ly;
+  turnXY(lx, ly, W, cfg.tileRot[k]);
+  return k * NUM_LEDS + wireIndex(lx, ly);
+}
+// The panel test: each panel shows its place in the chain as a big number,
+// with a red line along its top, a green line down its left and a white dot
+// in its top-left corner.
+uint32_t tileTestColor(int k, int x, int y) {
+  static const char *const DIG[4][5] = {{".X.", "XX.", ".X.", ".X.", "XXX"},
+                                        {"XX.", "..X", ".X.", "X..", "XXX"},
+                                        {"XX.", "..X", ".X.", "..X", "XX."},
+                                        {"X.X", "X.X", "XXX", "..X", "..X"}};
+  static const uint32_t BG[4] = {0x001060, 0x400040, 0x004030, 0x402000};
+  if (x == 0 && y == 0) return 0xFFFFFF;
+  if (y == 0) return 0xFF0000;
+  if (x == 0) return 0x00FF00;
+  if (x >= 5 && y >= 3 && x < 11 && y < 13 && DIG[k][(y - 3) / 2][(x - 5) / 2] == 'X') return 0xFFFFFF;
+  return BG[k];
+}
+// Sets how many LEDs the strip drives. Going down to one panel blanks the
+// other three first, so they don't freeze on an old frame.
+void applyPanels() {
+  uint16_t want = cfg.panels == 4 ? MAX_LEDS : NUM_LEDS;
+  if (strip.numPixels() == want) return;
+  if (strip.numPixels() > want) {
+    strip.clear();
+    strip.show();
+  }
+  strip.updateLength(want);
 }
 
 inline void setPx(int x, int y, uint32_t c) {
@@ -142,23 +197,34 @@ uint32_t hsv(uint16_t hue, uint8_t sat = 255, uint8_t val = 255) {
 
 // Push the frame buffer to the LEDs with brightness and the power limit applied.
 void pushFrame() {
+  // One panel shows the frame as it is; four show it scaled up 2x (or the panel test).
+  bool four = cfg.panels == 4;
+  bool test = four && tileTestUntil && (int32_t)(millis() - tileTestUntil) < 0;
+  if (!test) tileTestUntil = 0;
+  int n = four ? 2 * W : W;
+  auto px = [&](int X, int Y, uint16_t &idx) -> uint32_t {
+    if (!four) return idx = ledIndex(X, Y), fb[Y][X];
+    idx = ledIndex4(X, Y);
+    return test ? tileTestColor(tK, tLX, tLY) : fb[Y >> 1][X >> 1];
+  };
+  uint16_t idx;
   uint32_t sum = 0;
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) {
-      uint32_t c = fb[y][x];
+  for (int Y = 0; Y < n; Y++)
+    for (int X = 0; X < n; X++) {
+      uint32_t c = px(X, Y, idx);
       sum += (c >> 16 & 0xFF) + (c >> 8 & 0xFF) + (c & 0xFF);
     }
   // Brightness times transition fade, out of 255 * 255.
   uint32_t bri = cfg.on ? cfg.brightness * fadeLevel : 0;
   // Each channel at full is roughly 20 mA.
   uint32_t ma = (uint64_t)sum * 20 * bri / (255UL * 255UL * 255UL);
-  if (ma > POWER_LIMIT_MA) bri = bri * POWER_LIMIT_MA / ma;
+  uint32_t limit = cfg.psuAmps * 2000UL / 3;
+  if (ma > limit) bri = (uint64_t)bri * limit / ma;
   const uint32_t FULL = 255UL * 255UL;
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) {
-      uint32_t c = fb[y][x];
-      strip.setPixelColor(ledIndex(x, y), (c >> 16 & 0xFF) * bri / FULL, (c >> 8 & 0xFF) * bri / FULL,
-                          (c & 0xFF) * bri / FULL);
+  for (int Y = 0; Y < n; Y++)
+    for (int X = 0; X < n; X++) {
+      uint32_t c = px(X, Y, idx);
+      strip.setPixelColor(idx, (c >> 16 & 0xFF) * bri / FULL, (c >> 8 & 0xFF) * bri / FULL, (c & 0xFF) * bri / FULL);
     }
   strip.show();
 }
@@ -1537,6 +1603,11 @@ void loadCfg() {
   cfg.vertical = prefs.getBool("vert", false);
   cfg.serpentine = prefs.getBool("serp", true);
   cfg.shuffle = prefs.getBool("shuffle", false);
+  cfg.panels = prefs.getUChar("panels", 1) == 4 ? 4 : 1;
+  // Default chain order: a "U" of top left, top right, bottom right, bottom left.
+  uint8_t tp = prefs.getUChar("tpos", 0 | 1 << 2 | 3 << 4 | 2 << 6), tr = prefs.getUChar("trot", 0);
+  for (int k = 0; k < 4; k++) cfg.tilePos[k] = tp >> (k * 2) & 3, cfg.tileRot[k] = tr >> (k * 2) & 3;
+  cfg.psuAmps = constrain(prefs.getUChar("psu", PSU_AMPS_DEFAULT), 1, 60);
   if (prefs.isKey("pl")) plLen = prefs.getBytes("pl", playlist, MAX_PL);
   else defaultPlaylist();
   if (cfg.mode == MODE_IMAGE && !loadImage(cfg.slot)) cfg.mode = MODE_EFFECT;
@@ -1562,6 +1633,12 @@ void saveCfg() {
   prefs.putBool("vert", cfg.vertical);
   prefs.putBool("serp", cfg.serpentine);
   prefs.putBool("shuffle", cfg.shuffle);
+  prefs.putUChar("panels", cfg.panels);
+  uint8_t tp = 0, tr = 0;
+  for (int k = 0; k < 4; k++) tp |= cfg.tilePos[k] << (k * 2), tr |= cfg.tileRot[k] << (k * 2);
+  prefs.putUChar("tpos", tp);
+  prefs.putUChar("trot", tr);
+  prefs.putUChar("psu", cfg.psuAmps);
   prefs.putBytes("pl", playlist, plLen);
 }
 
@@ -1613,6 +1690,10 @@ void sendState() {
   j += ",\"vertical\":" + String(cfg.vertical);
   j += ",\"serp\":" + String(cfg.serpentine);
   j += ",\"shuffle\":" + String(cfg.shuffle);
+  j += ",\"panels\":" + String(cfg.panels);
+  j += ",\"tpos\":[" + String(cfg.tilePos[0]) + "," + String(cfg.tilePos[1]) + "," + String(cfg.tilePos[2]) + "," + String(cfg.tilePos[3]) + "]";
+  j += ",\"trot\":[" + String(cfg.tileRot[0]) + "," + String(cfg.tileRot[1]) + "," + String(cfg.tileRot[2]) + "," + String(cfg.tileRot[3]) + "]";
+  j += ",\"psu\":" + String(cfg.psuAmps);
   j += ",\"pl\":[";
   for (int i = 0; i < plLen; i++) j += (i ? "," : "") + String(playlist[i]);
   j += "]";
@@ -1650,6 +1731,23 @@ void handleSet() {
   if (server.hasArg("rot")) cfg.rotate = argInt("rot", 0, 3);
   if (server.hasArg("vertical")) cfg.vertical = argBool("vertical");
   if (server.hasArg("serp")) cfg.serpentine = argBool("serp");
+  if (server.hasArg("psu")) cfg.psuAmps = argInt("psu", 1, 60);
+  if (server.hasArg("panels")) {
+    cfg.panels = server.arg("panels").toInt() == 4 ? 4 : 1;
+    applyPanels();
+  }
+  // Panel positions and turns come as four digits, e.g. "0,1,3,2". Changing
+  // them, or asking for it, shows the panel test for 30 seconds.
+  for (int a = 0; a < 2; a++) {
+    const char *name = a ? "trot" : "tpos";
+    if (!server.hasArg(name)) continue;
+    String s = server.arg(name);
+    uint8_t *dst = a ? cfg.tileRot : cfg.tilePos;
+    for (int i = 0, k = 0; i < (int)s.length() && k < 4; i++)
+      if (isdigit(s[i])) dst[k++] = (s[i] - '0') & 3;
+    tileTestUntil = millis() + 30000;
+  }
+  if (server.hasArg("tiletest")) tileTestUntil = argBool("tiletest") ? millis() + 30000 : 0;
   if (server.hasArg("text")) {
     cfg.text = server.arg("text").substring(0, 200);
     textX = W;
@@ -1839,6 +1937,9 @@ void setup() {
   setenv("TZ", cfg.tz.c_str(), 1);
   tzset();
   strip.begin();
+  strip.clear();
+  strip.show();   // blank all four panels' worth, whatever is plugged in
+  applyPanels();
   gfx.setTextWrap(false);
   resetEffect();
   pushFrame();
