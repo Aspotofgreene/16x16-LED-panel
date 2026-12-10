@@ -31,24 +31,27 @@ void storyFade(float len) {
   }
 }
 
+// These shape helpers take positions in 16ths, so they draw the same picture
+// on a 16x16 or a 32x32 canvas (in more detail on the bigger one).
 void rect(int x0, int y0, int x1, int y1, uint32_t c) {
-  for (int y = y0; y <= y1; y++)
-    for (int x = x0; x <= x1; x++) setPx(x, y, c);
+  int n = S;
+  for (int y = y0 * n; y < (y1 + 1) * n; y++)
+    for (int x = x0 * n; x < (x1 + 1) * n; x++) setPx(x, y, c);
 }
 
-void ellipse(float cx, float cy, float rx, float ry, uint32_t c) {
+void ellipse(float ex, float ey, float rx, float ry, uint32_t c) {
   if (rx <= 0 || ry <= 0) return;
-  for (int y = floorf(cy - ry); y <= ceilf(cy + ry); y++)
-    for (int x = floorf(cx - rx); x <= ceilf(cx + rx); x++) {
-      float dx = (x - cx) / rx, dy = (y - cy) / ry;
+  for (int y = floorf(nx(ey - ry)); y <= ceilf(nx(ey + ry)); y++)
+    for (int x = floorf(nx(ex - rx)); x <= ceilf(nx(ex + rx)); x++) {
+      float dx = (cx(x) - ex) / rx, dy = (cx(y) - ey) / ry;
       if (dx * dx + dy * dy <= 1) setPx(x, y, c);
     }
 }
 inline void disc(float cx, float cy, float r, uint32_t c) { ellipse(cx, cy, r, r, c); }
 
 void skyGradient(uint32_t top, uint32_t low, int rows) {
-  for (int y = 0; y < rows; y++) {
-    uint32_t c = lerpColor(top, low, y / (float)(rows - 1));
+  for (int y = 0; y < rows * S; y++) {
+    uint32_t c = lerpColor(top, low, cx(y) / (rows - 1));
     for (int x = 0; x < W; x++) fb[y][x] = c;
   }
 }
@@ -63,7 +66,7 @@ void drawArt(const char *const *rows, int n, float fx, float fy, const Ink *pal,
       char ch = rows[y][flip ? len - 1 - x : x];
       for (const Ink *p = pal; p->k; p++)
         if (p->k == ch) {
-          setPx(ox + x, oy + y, p->c);
+          setPxU(ox + x, oy + y, p->c);
           break;
         }
     }
@@ -119,7 +122,7 @@ void fxGarden() {
       float dt = t - (22 + i * 0.55f);
       if (dt > 0) {
         py = min(12.0f, py + dt * 2.2f);
-        if (py < 12) px += 1.2f * sinf(dt * 3 + i);
+        if (py < 12) px += 1.2f * fsin(dt * 3 + i);
       }
       setPx(roundf(px), roundf(py), i < 8 ? 0xFF2070 : 0xFF60A0);
     }
@@ -128,7 +131,7 @@ void fxGarden() {
   // A bee visits the flower.
   if (t > 16.5f && t < 22.6f) {
     float bx = lerpf(-2, 9.5f, ease(seg(16.5f, 18.5f))) + 9 * ease(seg(20.5f, 22.5f));
-    float by = 3 + 0.8f * sinf(t * 6) - 3 * ease(seg(20.5f, 22.5f));
+    float by = 3 + 0.8f * fsin(t * 6) - 3 * ease(seg(20.5f, 22.5f));
     setPx(roundf(bx), roundf(by), 0xFFD000);
     setPx(roundf(bx) - 1, roundf(by), 0x302000);
     setPx(roundf(bx), roundf(by) - 1, (int)(t * 20) % 2 ? 0xB0B0FF : 0x505090);
@@ -158,7 +161,7 @@ void fxRocket() {
   scroll += speed * sdt();
   fill(0x000010);
   for (int i = 0; i < 20; i++) {
-    uint8_t v = 60 + 60 * sinf(tsec * 3 + i * 1.7f);
+    uint8_t v = 60 + 60 * fsin(tsec * 3 + i * 1.7f);
     setPx(starX[i], (int)(starY[i] + scroll * 0.5f) % H, rgb(v, v, v + 20));
   }
   // A ringed planet passes by in space.
@@ -213,8 +216,8 @@ void fxRocket() {
   // An astronaut hops out and plants a flag.
   if (t > 19.5f) {
     float ax = lerpf(7, 10, ease(seg(19.5f, 20.7f)));
-    if (t > 21.8f) ax = 9.5f + 0.8f * sinf((t - 21.8f) * 2);
-    float hop = fabsf(sinf(t * 5)) * 1.5f;
+    if (t > 21.8f) ax = 9.5f + 0.8f * fsin((t - 21.8f) * 2);
+    float hop = fabsf(fsin(t * 5)) * 1.5f;
     int ay = roundf(moonTop - 2 - hop);
     setPx(roundf(ax), ay, 0xFFFFFF);
     setPx(roundf(ax), ay + 1, 0xA0A0A0);
@@ -249,17 +252,17 @@ void fxFish() {
   // Swaying seaweed.
   for (int i = 0; i < 2; i++) {
     int base = i ? 13 : 2;
-    for (int y = 0; y < 6; y++) setPx(base + roundf(0.8f * sinf(tsec * 2 + y * 0.7f + i * 2) * y / 5), 14 - y, 0x107010);
+    for (int y = 0; y < 6; y++) setPx(base + roundf(0.8f * fsin(tsec * 2 + y * 0.7f + i * 2) * y / 5), 14 - y, 0x107010);
   }
   for (auto &b : bub) {
     b[1] -= 3 * sdt();
-    b[0] += 0.4f * sinf(tsec * 4 + b[1]) * sdt();
+    b[0] += 0.4f * fsin(tsec * 4 + b[1]) * sdt();
     if (b[1] < -1) b[0] = rnd(0, W - 0.01f), b[1] = H;
     setPx(b[0], b[1], 0x305080);
   }
   static const Ink FISH[] = {{'O', 0xFF6000}, {'K', 0x000000}, {'G', 0x30C040}, {0, 0}};
   static const Ink SHK[] = {{'S', 0x506070}, {'L', 0x8090A0}, {'K', 0xFF0000}, {'T', 0xFFFFFF}, {0, 0}};
-  float bob = sinf(tsec * 3);
+  float bob = fsin(tsec * 3);
   if (t < 11.5f) {  // The chase, left to right.
     drawArt(SMALL_FISH, 3, -5 + 3.4f * t, 7 + bob, FISH);
     if (t > 2) drawArt(BIG_FISH, 5, -8 + 4 * (t - 2), 6 - bob, FISH);
@@ -271,7 +274,7 @@ void fxFish() {
     for (int y = 0; y < 6; y++)
       for (int x = 0; x < 13; x++) {
         char ch = SCHOOL[y][12 - x];
-        if (ch == 'O') setPx(sx + x, sy + y, hsv(hueOf(5000 + 1500 * sinf(tsec * 6 + x * 1.3f + y * 2.1f)), 230, 220 + 35 * sinf(tsec * 9 + x + y)));
+        if (ch == 'O') setPx(sx + x, sy + y, hsv(hueOf(5000 + 1500 * fsin(tsec * 6 + x * 1.3f + y * 2.1f)), 230, 220 + 35 * fsin(tsec * 9 + x + y)));
         else if (ch == 'E') setPx(sx + x, sy + y, 0x000000);
       }
   }
@@ -298,7 +301,7 @@ void fxDay() {
   // Stars.
   for (int i = 0; i < 18; i++) {
     int x = (i * 7 + 3) % W, y = (i * 5 + i / 3) % 10;
-    uint8_t v = night * (90 + 80 * sinf(tsec * 2.5f + i * 2.3f));
+    uint8_t v = night * (90 + 80 * fsin(tsec * 2.5f + i * 2.3f));
     if (v > 10) setPx(x, y, rgb(v, v, v));
   }
   // Shooting star.
@@ -309,11 +312,11 @@ void fxDay() {
   // Sun by day, crescent moon by night, both arcing across the sky.
   if (t < 16.5f) {
     float p = t / 16;
-    float sx = lerpf(-1, 17, p), sy = 12 - 10 * sinf(PI * p);
-    disc(sx, sy, 1.5f, lerpColor(0xFF5000, 0xFFE040, min(1.0f, sinf(PI * p) * 2)));
+    float sx = lerpf(-1, 17, p), sy = 12 - 10 * fsin(PI * p);
+    disc(sx, sy, 1.5f, lerpColor(0xFF5000, 0xFFE040, min(1.0f, fsin(PI * p) * 2)));
   } else {
     float p = (t - 16) / 16;
-    float mx = lerpf(-1, 17, p), my = 12 - 10 * sinf(PI * p);
+    float mx = lerpf(-1, 17, p), my = 12 - 10 * fsin(PI * p);
     for (int y = my - 2; y <= my + 2; y++)
       for (int x = mx - 2; x <= mx + 2; x++) {
         float a = (x - mx) * (x - mx) + (y - my) * (y - my);
@@ -332,7 +335,7 @@ void fxDay() {
   // Rolling hills, a tree and a house whose window lights up at night.
   uint8_t d = 255 * daylight;
   for (int x = 0; x < W; x++) {
-    int top = 12 + roundf(1.2f * sinf(x * 0.45f));
+    int top = 12 + roundf(1.2f * fsin(x * 0.45f));
     for (int y = top; y < H; y++) setPx(x, y, scale(y == top ? 0x30A020 : 0x186010, d, d, d));
   }
   setPx(3, 11, scale(0x402000, d, d, d)), setPx(3, 10, scale(0x402000, d, d, d));
@@ -344,8 +347,8 @@ void fxDay() {
   setPx(11, 10, night > 0.3f ? 0xFFB030 : scale(0x102040, d, d, d));
   // Fireflies at night.
   for (int i = 0; i < 3; i++) {
-    float v = night * max(0.0f, sinf(tsec * (1.3f + i * 0.4f) + i * 2));
-    if (v > 0.05f) setPx(roundf(5 + i * 2.5f + 1.5f * sinf(tsec * 0.7f + i)), roundf(9 + sinf(tsec + i * 3)), rgb(150 * v, 200 * v, 0));
+    float v = night * max(0.0f, fsin(tsec * (1.3f + i * 0.4f) + i * 2));
+    if (v > 0.05f) setPx(roundf(5 + i * 2.5f + 1.5f * fsin(tsec * 0.7f + i)), roundf(9 + fsin(tsec + i * 3)), rgb(150 * v, 200 * v, 0));
   }
 }
 
@@ -403,7 +406,7 @@ void fxCat() {
     if (t > 9.4f && t < 9.8f) py = lerpf(2, 5.5f, seg(9.4f, 9.8f) * seg(9.4f, 9.8f));
     else if (t >= 9.8f && t < 10.3f) {
       float p = seg(9.8f, 10.3f);
-      px = lerpf(4, 9, p), py = lerpf(5.5f, 12, p) - 2.5f * sinf(PI * p);
+      px = lerpf(4, 9, p), py = lerpf(5.5f, 12, p) - 2.5f * fsin(PI * p);
     } else if (t >= 10.3f) px = 9, py = 12;
     int ix = roundf(px), iy = roundf(py);
     if (t < 10.3f) {
@@ -437,7 +440,7 @@ void fxCat() {
   bool dancing = t > 16.4f && t < 19;
   if (dancing) {
     mRight = (int)(t * 2.5f) % 2;
-    my = 11 - fabsf(sinf(t * 7.8f)) * 1.6f;
+    my = 11 - fabsf(fsin(t * 7.8f)) * 1.6f;
     run = (int)(t * 5) % 2;
   }
   if (t > 19) eaten = 2 + (int)(seg(19, 20.6f) * 2.99f), mRight = true;
@@ -482,7 +485,7 @@ void fxCat() {
   else if (t < 8.6f) cx = 7 + ((int)(t * 12) % 2), cs = CAT_CROUCH;  // wiggle, wiggle...
   else if (t < 9.3f) {  // POUNCE!
     float p = seg(8.6f, 9.3f);
-    cx = lerpf(7, -1, p), cy = 9 - 5 * sinf(PI * p), cs = CAT_POUNCE, rows = 5;
+    cx = lerpf(7, -1, p), cy = 9 - 5 * fsin(PI * p), cs = CAT_POUNCE, rows = 5;
   } else if (t < 13.6f) {  // bonk: bounced back, sitting there dizzy
     cx = lerpf(-1, 4, ease(seg(9.3f, 9.6f))), cy = 7, cs = CAT_DIZZY, rows = 7;
   } else if (t < 14.2f) cx = 4, cy = 7, cs = CAT_DIZZY, rows = 7;
@@ -501,7 +504,7 @@ void fxCat() {
   if (t > 9.6f && t < 13.6f)
     for (int i = 0; i < 3; i++) {
       float a = t * 5 + i * 2.1f;
-      setPx(roundf(cx + 1 + 2.4f * cosf(a)), roundf(cy - 1 + 0.9f * sinf(a)), i == 1 ? 0xFFFFFF : 0xFFE020);
+      setPx(roundf(cx + 1 + 2.4f * fcos(a)), roundf(cy - 1 + 0.9f * fsin(a)), i == 1 ? 0xFFFFFF : 0xFFE020);
     }
   // The bonk: a flash at the wall and the whole room shakes.
   if (t > 9.25f && t < 9.45f) setPx(0, 7, 0xFFFFFF), setPx(1, 6, 0xFFF080), setPx(1, 8, 0xFFF080);
@@ -557,7 +560,7 @@ void fxSnowman() {
   if (t < 14 || t > 24.5f)
     for (auto &f : flakes) {
       f[1] += 3 * sdt();
-      f[0] = fmodf(f[0] + 0.6f * sinf(tsec * 2 + f[1]) * sdt() + W, W);
+      f[0] = fmodf(f[0] + 0.6f * fsin(tsec * 2 + f[1]) * sdt() + W, W);
       if (f[1] > 13) f[0] = rnd(0, W - 0.01f), f[1] = -1;
       if (f[1] >= 0) setPx(f[0], f[1], 0xD0D0E0);
     }
@@ -579,7 +582,7 @@ void fxHatch() {
   static const Ink CI[] = {{'C', 0xFFE000}, {'K', 0x101010}, {'B', 0xFF8000}, {0, 0}};
   // The egg wobbles in short bursts, harder as hatching gets closer.
   float wob = 0;
-  if (t > 2 && t < 9.5f && fmodf(t, 1.6f) < 0.5f) wob = sinf(t * 30) * (0.4f + 0.06f * t);
+  if (t > 2 && t < 9.5f && fmodf(t, 1.6f) < 0.5f) wob = fsin(t * 30) * (0.4f + 0.06f * t);
   float ex = 7.5f + wob;
   const uint32_t SHELL = 0xE0E0C8, CRACK = 0x505050;
   bool open = t > 9.5f;
@@ -598,7 +601,7 @@ void fxHatch() {
     if (t > 8) setPx(roundf(ex) + 2, 8, CRACK);
   } else if (t < 11.5f) {  // the top of the shell flies off
     float p = seg(9.5f, 11.5f);
-    ellipse(7.5f - 7 * p, 7 - 8 * sinf(PI * p * 0.8f), 2, 1.2f, SHELL);
+    ellipse(7.5f - 7 * p, 7 - 8 * fsin(PI * p * 0.8f), 2, 1.2f, SHELL);
   }
   // Nest of straw in front of the egg.
   for (int y = 12; y <= 14; y++)
@@ -617,7 +620,7 @@ void fxHatch() {
   }
   if (hopped) {
     float cx = lerpf(6, 4, seg(16.5f, 17.3f)) - 16 * seg(18.6f, 22.8f);
-    float cy = lerpf(6, 9, seg(16.5f, 17.3f)) - 2.5f * sinf(PI * seg(16.5f, 17.3f)) - (t > 18.6f ? (int)(t * 6) % 2 : 0);
+    float cy = lerpf(6, 9, seg(16.5f, 17.3f)) - 2.5f * fsin(PI * seg(16.5f, 17.3f)) - (t > 18.6f ? (int)(t * 6) % 2 : 0);
     drawArt(CHICK, 3, cx, cy, CI);
   }
   storyFade(LEN);
@@ -633,13 +636,13 @@ void fxUfo() {
   float t = storyT;
   fill(0x000010);
   for (int i = 0; i < 14; i++) {
-    uint8_t v = 50 + 50 * sinf(tsec * 2 + i * 1.9f);
+    uint8_t v = 50 + 50 * fsin(tsec * 2 + i * 1.9f);
     setPx((i * 11 + 2) % W, (i * 7) % 9, rgb(v, v, v + 20));
   }
   rect(0, 13, W - 1, H - 1, 0x0A3010);
   for (int x = 0; x < W; x += 3) setPx(x, 12, 0x104818);  // tufts of grass
-  float ux = lerpf(-8, 7.5f, ease(seg(1.5f, 4.5f))), uy = 2 + 0.5f * sinf(tsec * 2);
-  if (t > 10 && t < 12.5f) ux += 0.6f * sinf(t * 40);  // shaking while the cow is aboard
+  float ux = lerpf(-8, 7.5f, ease(seg(1.5f, 4.5f))), uy = 2 + 0.5f * fsin(tsec * 2);
+  if (t > 10 && t < 12.5f) ux += 0.6f * fsin(t * 40);  // shaking while the cow is aboard
   if (t > 16.5f) ux += 14 * ease(seg(16.5f, 17.6f)), uy -= 8 * ease(seg(16.5f, 17.6f));
   // Tractor beam.
   float beam = seg(5, 5.5f) * (1 - seg(15.5f, 16));
@@ -708,7 +711,7 @@ void fxShower() {
   // Our walker.
   float px = lerpf(-3, 6, seg(0, 5));
   bool walking = t < 5;
-  float jump = t > 16.5f ? fabsf(sinf((t - 16.5f) * 5)) * 2 : 0;
+  float jump = t > 16.5f ? fabsf(fsin((t - 16.5f) * 5)) * 2 : 0;
   int py = roundf(10 - jump);
   static const Ink WALKER[] = {{'H', 0xF0B080}, {'S', 0x2060E0}, {'L', 0x403020}, {0, 0}};
   drawArt(walking && (int)(t * 5) % 2 ? PERSON_STEP : PERSON, 4, px, py, WALKER);
@@ -748,7 +751,7 @@ void fxVolcano() {
     for (int i = 0; i < 3; i++) {
       float p = fmodf(t * 0.6f + i / 3.0f, 1);
       uint8_t v = 90 * (1 - p) * seg(1, 2);
-      disc(9 + 1.5f * sinf(t + i * 2), 4 - 7 * p, 0.6f + 1.2f * p, rgb(v, v, v));
+      disc(9 + 1.5f * fsin(t + i * 2), 4 - 7 * p, 0.6f + 1.2f * p, rgb(v, v, v));
     }
   if (erupt > 0) {
     uint8_t v = 60 * erupt;
@@ -791,7 +794,7 @@ void fxVolcano() {
   }
   // A bird flies by once all is calm.
   if (t > 17 && t < 21.5f) {
-    float bx = lerpf(-2, 17, seg(17, 21.5f)), by = 3 + sinf(t * 2);
+    float bx = lerpf(-2, 17, seg(17, 21.5f)), by = 3 + fsin(t * 2);
     bool up = (int)(t * 6) % 2;
     setPx(bx, by, 0xE0E0E0), setPx(bx - 1, by - up, 0xE0E0E0), setPx(bx + 1, by - up, 0xE0E0E0);
   }
@@ -812,7 +815,7 @@ void fxFetch() {
   static const Ink KID[] = {{'H', 0xF0B080}, {'S', 0xE03030}, {'L', 0x303070}, {0, 0}};
   static const Ink DI[] = {{'B', 0xA06030}, {'H', 0xB07040}, {'E', 0x101010}, {'N', 0x101010}, {0, 0}};
   // The kid, who throws and later jumps for joy.
-  float kidJump = t > 17 ? fabsf(sinf((t - 17) * 6)) * 1.5f : 0;
+  float kidJump = t > 17 ? fabsf(fsin((t - 17) * 6)) * 1.5f : 0;
   int ky = roundf(10 - kidJump);
   drawArt(PERSON, 4, 1, ky, KID);
   bool armUp = (t > 1.6f && t < 2.2f) || (t > 12.6f && t < 13.2f) || t > 17;
@@ -826,7 +829,7 @@ void fxFetch() {
   else if (t >= 9.5f && t < 12.5f) dx = 5, left = true;
   else if (t >= 12.5f && t < 16) {  // second throw: a running jump for the catch
     dx = lerpf(5, 6, seg(13.5f, 14.5f));
-    dy = 10 - 5 * sinf(PI * seg(14.4f, 15.6f));
+    dy = 10 - 5 * fsin(PI * seg(14.4f, 15.6f));
     running = t > 13.5f && t < 14.5f;
   } else if (t >= 16) dx = lerpf(6, 5, seg(16, 17)), left = true;
   if (dx < 20) {
@@ -840,13 +843,13 @@ void fxFetch() {
   if (t < 1.6f) setPx(3, 10, BALL);
   else if (t < 3.6f) {
     float p = seg(2, 3.6f);
-    setPx(lerpf(3, 18, p), 9 - 6 * sinf(PI * p), BALL);
+    setPx(lerpf(3, 18, p), 9 - 6 * fsin(PI * p), BALL);
   } else if (t > 6.5f && t < 9.5f) setPx(nose, dy + 2, BALL);
   else if (t >= 9.5f && t < 12.3f) setPx(4, 13, BALL);
   else if (t >= 12.3f && t < 13) setPx(3, ky - 1, BALL);
   else if (t >= 13 && t < 15) {
     float p = seg(13, 15);
-    setPx(lerpf(3, 11.5f, p), lerpf(9, 5, p) - 7 * sinf(PI * p), BALL);
+    setPx(lerpf(3, 11.5f, p), lerpf(9, 5, p) - 7 * fsin(PI * p), BALL);
   } else if (t >= 15) setPx(nose, dy + 2, BALL);
   // A happy heart between them.
   if (t > 10 && t < 12) {
@@ -962,7 +965,7 @@ void fxRace() {
   if (t > 17) {
     for (int i = 0; i < 18; i++) {
       float y = -2 - fwHash(i) * 12 + (t - 17) * (5 + fwHash(i + 40) * 4);
-      float x = fwHash(i + 80) * 16 + sinf(t * 3 + i) * 0.8f;
+      float x = fwHash(i + 80) * 16 + fsin(t * 3 + i) * 0.8f;
       setPx(roundf(x), roundf(y), hsv(fwHash(i + 120) * 65535));
     }
   }
@@ -1003,7 +1006,7 @@ void bkServeBall() {
   bkServe = storyT + 1.2f;
 }
 void bkLaunch(BkBall &b, float angle) {
-  b.vx = 10 * sinf(angle), b.vy = -10 * cosf(angle);
+  b.vx = 10 * fsin(angle), b.vy = -10 * fcos(angle);
 }
 
 void fxBricks() {
@@ -1074,9 +1077,9 @@ void fxBricks() {
   float target = bkPaddle + 2;
   float lowest = -1;
   for (auto &b : bkBalls)
-    if (b.on && b.vy > 0 && b.y > lowest) lowest = b.y, target = b.x + 1.2f * sinf(t * 0.9f);
+    if (b.on && b.vy > 0 && b.y > lowest) lowest = b.y, target = b.x + 1.2f * fsin(t * 0.9f);
   if (bkCapOn && lowest < 8) target = bkCapX;
-  if (bkServe > 0) target = 7.5f + 3 * sinf(t * 2);
+  if (bkServe > 0) target = 7.5f + 3 * fsin(t * 2);
   if (won) target = 7.5f;
   float step = 16 * dt;
   bkPaddle += constrain(target - 2 - bkPaddle, -step, step);
@@ -1136,7 +1139,7 @@ void fxPunch() {
   float hole = 6.5f * ease(seg(10.15f, 11.2f));
   for (int y = 0; y < 5; y++)
     for (int x = 0; x < W; x++) {
-      float d = sinf(x * 0.55f + tsec * 0.3f + y * 0.8f) + sinf(x * 0.23f - tsec * 0.17f + y * 1.7f) + 1.2f - y * 0.45f;
+      float d = fsin(x * 0.55f + tsec * 0.3f + y * 0.8f) + fsin(x * 0.23f - tsec * 0.17f + y * 1.7f) + 1.2f - y * 0.45f;
       float hx = x - 12, hy = (y - 1) * 1.3f, r = sqrtf(hx * hx + hy * hy);
       if (r < hole) {  // clear blue sky through the hole
         fb[y][x] = lerpColor(0x2050C0, 0x5090E0, y / 4.0f);
@@ -1207,20 +1210,20 @@ void fxPunch() {
     float p = seg(10.1f, 10.9f);
     for (int a = 0; a < 10; a++) {
       float ang = a * 0.628f + 0.3f, r0 = 1 + p * 6, r1 = r0 + 2.5f;
-      for (float r = r0; r < r1; r += 0.5f) fbAdd(roundf(9 + cosf(ang) * r), roundf(9 + sinf(ang) * r), scale(0xFFF0A0, 200 * (1 - p), 200 * (1 - p), 200 * (1 - p)));
+      for (float r = r0; r < r1; r += 0.5f) fbAdd(roundf(9 + fcos(ang) * r), roundf(9 + fsin(ang) * r), scale(0xFFF0A0, 200 * (1 - p), 200 * (1 - p), 200 * (1 - p)));
     }
     sx = (int)(t * 40) % 3 - 1, sy = (int)(t * 23) % 3 - 1;
   }
   // The monster ends up a twinkle in the sky.
   if (t > 12.2f && t < 13.6f) {
-    float k = sinf(PI * seg(12.2f, 13.6f));
+    float k = fsin(PI * seg(12.2f, 13.6f));
     uint32_t c = scale(0xFFFFFF, 255 * k, 255 * k, 255 * k);
     fbAdd(13, 1, c), fbAdd(12, 1, scale(c, 120, 120, 120)), fbAdd(14, 1, scale(c, 120, 120, 120));
     fbAdd(13, 0, scale(c, 120, 120, 120)), fbAdd(13, 2, scale(c, 120, 120, 120));
   }
   // Screen shake.
   if (sx || sy) {
-    static uint32_t tmp[H][W];
+    static uint32_t tmp[MAXN][MAXN];
     memcpy(tmp, fb, sizeof(tmp));
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++) {
@@ -1284,7 +1287,7 @@ void fxWeb() {
   } else {
     // Caught: wrapped in web, then hoisted up to dangle from a strand.
     float lift = 4 * ease(seg(8, 9.5f));
-    float cx = 6 + (t > 9.5f ? 0.7f * sinf((t - 9.5f) * 2.2f) * expf(-(t - 9.5f) * 0.15f) : 0), cy = 11 - lift;
+    float cx = 6 + (t > 9.5f ? 0.7f * fsin((t - 9.5f) * 2.2f) * expf(-(t - 9.5f) * 0.15f) : 0), cy = 11 - lift;
     if (t > 8) webLine(6, -1, cx, cy - 3);
     float wrap = seg(6.9f, 7.8f);
     drawArt(THIEF, 7, cx - 2, 8 - lift, TI);
@@ -1302,13 +1305,13 @@ void fxWeb() {
   if (t < 2) hx = -20, hy = 0;
   else if (t < 4.2f) {
     float a = lerpf(-1.3f, 0.75f, ease(seg(2, 4.2f)));
-    hx = 4 + 11 * sinf(a), hy = -7 + 11 * cosf(a);
+    hx = 4 + 11 * fsin(a), hy = -7 + 11 * fcos(a);
     webLine(4, -7, hx, hy);
   } else if (t < 11) {
-    hx = 12, hy = 2 + 0.3f * sinf(t * 1.5f), swinging = false, left = true;
+    hx = 12, hy = 2 + 0.3f * fsin(t * 1.5f), swinging = false, left = true;
   } else {
     float a = lerpf(-0.2f, 1.5f, ease(seg(11, 13)));
-    hx = 14 + 11 * sinf(a), hy = -8 + 11 * cosf(a);
+    hx = 14 + 11 * fsin(a), hy = -8 + 11 * fcos(a);
     if (t < 13) webLine(14, -8, hx, hy);
   }
   if (hx > -8 && hx < 22) {
@@ -1339,7 +1342,7 @@ void boomAdd(float x, float y, float vx, float vy, float life, uint8_t smoke) {
 void boomBurst(float x, float y) {
   for (int i = 0; i < 20; i++) {
     float a = rnd(0, 6.28f), v = rnd(2, 7);
-    boomAdd(x, y, cosf(a) * v, sinf(a) * v - 1.5f, rnd(0.5f, 1.1f), 0);
+    boomAdd(x, y, fcos(a) * v, fsin(a) * v - 1.5f, rnd(0.5f, 1.1f), 0);
   }
   for (int i = 0; i < 6; i++) boomAdd(x + rnd(-1, 1), y + rnd(-1, 1), rnd(-0.6f, 0.6f), rnd(-1.6f, -0.6f), rnd(1.5f, 2.5f), 1);
 }
@@ -1381,8 +1384,8 @@ void fxIron() {
 
   // Two drones fly in and bob about.
   static const Ink DI[] = {{'K', 0x50505C}, {'E', 0xFF2010}, {0, 0}};
-  float ax = lerpf(18, 11, ease(seg(3.6f, 5))), ay = 10 + 0.6f * sinf(t * 3);
-  float bx = lerpf(18, 11, ease(seg(4.2f, 5.6f))), by = 2.5f + 0.7f * sinf(t * 2.4f + 1);
+  float ax = lerpf(18, 11, ease(seg(3.6f, 5))), ay = 10 + 0.6f * fsin(t * 3);
+  float bx = lerpf(18, 11, ease(seg(4.2f, 5.6f))), by = 2.5f + 0.7f * fsin(t * 2.4f + 1);
   if (!blewA && t > 6.2f) blewA = true, boomBurst(ax + 2, ay + 1.5f);
   if (!blewB && t > 8.6f) blewB = true, boomBurst(bx + 2, by + 1.5f);
   if (!blewA) drawArt(DRONE, 4, ax, ay, DI);
@@ -1437,7 +1440,7 @@ void fxIron() {
   }
   // Chest beam at drone B.
   if (t > 7.9f && t < 9.1f) {
-    float ch = 0.5f + 0.5f * sinf(t * 30);
+    float ch = 0.5f + 0.5f * fsin(t * 30);
     uint8_t g = 120 * ch * seg(7.9f, 8.3f);
     for (int dy = -1; dy <= 1; dy++)
       for (int dx = -1; dx <= 1; dx++)
@@ -1456,7 +1459,7 @@ void fxIron() {
   }
   if ((t > 6.2f && t < 6.4f) || (t > 8.6f && t < 8.8f)) sx = (int)(t * 40) % 3 - 1;
   if (sx || sy) {
-    static uint32_t tmp[H][W];
+    static uint32_t tmp[MAXN][MAXN];
     memcpy(tmp, fb, sizeof(tmp));
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++) {
@@ -1490,7 +1493,7 @@ void fxSky() {
   rect(0, 15, W - 1, 15, 0x304030);
   // "Look, up in the sky!" A bird...
   if (t > 0.5f && t < 2.6f) {
-    float bx = lerpf(-2, 17, seg(0.5f, 2.6f)), by = 4 + 0.5f * sinf(t * 4);
+    float bx = lerpf(-2, 17, seg(0.5f, 2.6f)), by = 4 + 0.5f * fsin(t * 4);
     bool up = (int)(t * 8) % 2;
     setPx(bx, by, 0x202020), setPx(bx - 1, by - up, 0x202020), setPx(bx + 1, by - up, 0x202020);
   }
@@ -1525,11 +1528,11 @@ void fxSky() {
   if (t < 7) hy = 30;
   else if (t < 8.4f) hy = lerpf(17, 4, ease(seg(7, 8.4f))), armUp = true;
   else if (t > 12.4f) hy = lerpf(4, -14, seg(12.4f, 14)), armUp = true;
-  hy += 0.4f * sinf(t * 2);
+  hy += 0.4f * fsin(t * 2);
   if (hy < 20) {
     int ix = 2, iy = roundf(hy);
     // Cape billows behind.
-    float wave = sinf(t * 6);
+    float wave = fsin(t * 6);
     for (int y = 3; y <= 8; y++) setPx(ix - 1 - (y > 6 && wave > 0), iy + y, 0xE01010);
     if (armUp) for (int y = 9; y <= 10; y++) setPx(ix + 1 + (wave > 0) + (y - 9), iy + y, 0xC00808);
     drawArt(SUPER, 9, ix, iy, SI);
@@ -1569,7 +1572,7 @@ void fxBat() {
   skyGradient(0x020208, 0x0C0C1E, 15);
   for (int y = 0; y < 6; y++)
     for (int x = 0; x < W; x++) {
-      float d = sinf(x * 0.5f + tsec * 0.2f + y) + sinf(x * 0.21f - tsec * 0.13f + y * 2) + 0.6f - y * 0.4f;
+      float d = fsin(x * 0.5f + tsec * 0.2f + y) + fsin(x * 0.21f - tsec * 0.13f + y * 2) + 0.6f - y * 0.4f;
       if (d > 0) fb[y][x] = lerpColor(fb[y][x], 0x16161E, min(1.0f, d));
     }
   float on = seg(0.3f, 1.2f);
@@ -1602,7 +1605,7 @@ void fxBat() {
     if (t < 10.5f)  // seeing stars
       for (int i = 0; i < 2; i++) {
         float a = t * 5 + i * PI;
-        setPx(roundf(10 + 1.6f * cosf(a)), roundf(11.5f + 0.6f * sinf(a)), 0xFFE040);
+        setPx(roundf(10 + 1.6f * fcos(a)), roundf(11.5f + 0.6f * fsin(a)), 0xFFE040);
       }
   }
   // The hero: on the rooftop, leaps, glides, punches, grapples away.
@@ -1612,7 +1615,7 @@ void fxBat() {
   bool glide = false, punch = false;
   if (t > 4.2f && t < 6.4f) {
     float p = ease(seg(4.2f, 6.4f));
-    hx = lerpf(0, 5, p), hy = lerpf(1, 6, p) - 2.5f * sinf(PI * p), glide = true;
+    hx = lerpf(0, 5, p), hy = lerpf(1, 6, p) - 2.5f * fsin(PI * p), glide = true;
   } else if (t >= 6.4f) {
     hx = 5, hy = 6;
     punch = t > 6.8f && t < 7.6f;
@@ -1632,7 +1635,7 @@ void fxBat() {
     ellipse(10, 4.5f, 6 * pop, 3.4f * pop, 0xC01818);
     for (int i = 0; i < 8; i++) {
       float a = i * PI / 4 + 0.4f;
-      setPx(roundf(10 + cosf(a) * 7 * pop), roundf(4.5f + sinf(a) * 4 * pop), 0xFF8020);
+      setPx(roundf(10 + fcos(a) * 7 * pop), roundf(4.5f + fsin(a) * 4 * pop), 0xFF8020);
     }
     if (pop >= 1) tinyText("POW", 5, 2, 0xFFE020);
   }
@@ -1643,7 +1646,7 @@ void fxBat() {
 // Shifts the whole frame by (sx, sy) for a screen shake.
 void fbShift(int sx, int sy) {
   if (!sx && !sy) return;
-  static uint32_t tmp[H][W];
+  static uint32_t tmp[MAXN][MAXN];
   memcpy(tmp, fb, sizeof(tmp));
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
@@ -1708,7 +1711,7 @@ void drawShield(float cx, float cy, float spin) {
   ellipse(cx, cy, 2.2f, 2.2f, 0xC01010);
   ellipse(cx, cy, 1.1f, 1.1f, 0xE8E8E8);
   setPx(roundf(cx), roundf(cy), 0x1840D0);
-  addAA(cx + 2 * cosf(spin), cy + 2 * sinf(spin), 0x707070);
+  addAA(cx + 2 * fcos(spin), cy + 2 * fsin(spin), 0x707070);
 }
 
 void fxShield() {
@@ -1730,8 +1733,8 @@ void fxShield() {
   // Three robots arrive: a walker and two drones.
   static const Ink BI[] = {{'K', 0x585864}, {'E', 0xFF2010}, {0, 0}};
   float ax = lerpf(18, 12, seg(0.5f, 2.5f)), ay = 10;
-  float bx = lerpf(18, 11, ease(seg(0.8f, 2.4f))), by = 1.5f + 0.6f * sinf(t * 2.6f);
-  float cx = lerpf(-7, 5, ease(seg(1.4f, 3))), cy = 0.5f + 0.5f * sinf(t * 3 + 2);
+  float bx = lerpf(18, 11, ease(seg(0.8f, 2.4f))), by = 1.5f + 0.6f * fsin(t * 2.6f);
+  float cx = lerpf(-7, 5, ease(seg(1.4f, 3))), cy = 0.5f + 0.5f * fsin(t * 3 + 2);
   // The hero runs in, and later runs off.
   float hx = lerpf(-6, 1, seg(0.3f, 2.3f));
   if (t > 8.6f) hx = lerpf(1, 18, seg(8.6f, 10.6f));
@@ -1764,7 +1767,7 @@ void fxShield() {
   if (up > 0) sx = lerpf(sx, ix + 2.5f, up), sy = lerpf(sy, iy - 3, up);
   drawShield(sx, sy, spin);
   if (t > 6.6f && t < 7.6f) {  // a twinkle on the raised shield
-    uint8_t g = 255 * sinf(PI * seg(6.6f, 7.6f));
+    uint8_t g = 255 * fsin(PI * seg(6.6f, 7.6f));
     uint32_t c = rgb(g, g, g);
     int gx = roundf(sx) + 1, gy = roundf(sy) - 2;
     fbAdd(gx, gy, c), fbAdd(gx - 1, gy, scale(c, 120, 120, 120)), fbAdd(gx + 1, gy, scale(c, 120, 120, 120));
@@ -1850,7 +1853,7 @@ void fxSmash() {
   bool big = t > 5.6f || (t > 4 && fmodf((t - 4) * (3 + 10 * grow), 1) < grow);
   int shx = 0, shy = 0;
   if (t > 3.6f && t < 6.2f) {  // green aura
-    float k = (0.6f + 0.4f * sinf(t * 14)) * seg(3.6f, 4.2f) * (1 - seg(5.6f, 6.2f));
+    float k = (0.6f + 0.4f * fsin(t * 14)) * seg(3.6f, 4.2f) * (1 - seg(5.6f, 6.2f));
     for (int y = 2; y < 15; y++)
       for (int x = 0; x < 10; x++) {
         float dx = (x - 4.5f) / 5.5f, dy = (y - 9) / 6.5f, d = dx * dx + dy * dy;
@@ -1956,7 +1959,7 @@ void fxSpark() {
   // The hero: hidden, revealed, drops, fights, sprays, zips away unseen.
   static const Ink MI[] = {{'K', 0x060608}, {'W', 0xF0F0FF}, {'R', 0xE01020}, {0, 0}};
   float hx = 5, hy = 1, alpha = 1;
-  if (t < 2.6f) alpha = 0.16f + 0.08f * sinf(t * 9);  // camouflage shimmer
+  if (t < 2.6f) alpha = 0.16f + 0.08f * fsin(t * 9);  // camouflage shimmer
   else if (t < 3.4f) alpha = lerpf(0.16f, 1, seg(2.6f, 3.4f));
   if (t > 3.6f) hy = lerpf(1, 8, ease(seg(3.6f, 4.1f)));
   if (t > 10.4f) hy = lerpf(8, -12, ease(seg(10.4f, 11.4f))), alpha = 1 - seg(10.7f, 11.3f);
@@ -2056,7 +2059,7 @@ void fxAnt() {
   float mx = lerpf(18, 9, seg(0.5f, 2.5f)), my = 6;
   // The flying ant's loop around the robot.
   float ant = seg(3.8f, 6.6f), a = ant * 2 * PI * 1.5f;
-  float lx = 11 + 5 * sinf(a), ly = 6 + 3.5f * sinf(2 * a);
+  float lx = 11 + 5 * fsin(a), ly = 6 + 3.5f * fsin(2 * a);
   float in = ease(seg(3.8f, 4.3f)), out = ease(seg(6.1f, 6.6f));
   float antx = lerpf(lerpf(3, lx, in), 4, out), anty = lerpf(lerpf(14, ly, in), 14, out);
   if (t < 3.8f) antx = lerpf(-3, 3, seg(3.2f, 3.8f)), anty = 14;
@@ -2127,7 +2130,7 @@ void fxThunder() {
   skyGradient(0x080A14, 0x242C44, 13);
   for (int y = 0; y < 4; y++)
     for (int x = 0; x < W; x++) {
-      float d = sinf(x * 0.6f + tsec * 0.4f + y) + sinf(x * 0.23f - tsec * 0.3f) - y * 0.5f + 0.4f;
+      float d = fsin(x * 0.6f + tsec * 0.4f + y) + fsin(x * 0.23f - tsec * 0.3f) - y * 0.5f + 0.4f;
       if (d > 0) fb[y][x] = lerpColor(fb[y][x], 0x1A1C26, min(1.0f, d));
     }
   for (int y = 13; y < H; y++)
@@ -2192,8 +2195,8 @@ void fxThunder() {
   }
   if (t > 8.2f && t < 9) {  // spins it like a propeller before flying off
     float a = t * 18;
-    mxh = ix + 5 + 2 * cosf(a), myh = iy + 3 + 2 * sinf(a);
-    for (int k = 1; k < 4; k++) addAA(ix + 5 + 2 * cosf(a - k * 0.5f), iy + 4 + 2 * sinf(a - k * 0.5f), scale(0x8890A0, 200 - k * 50, 200 - k * 50, 200 - k * 50));
+    mxh = ix + 5 + 2 * fcos(a), myh = iy + 3 + 2 * fsin(a);
+    for (int k = 1; k < 4; k++) addAA(ix + 5 + 2 * fcos(a - k * 0.5f), iy + 4 + 2 * fsin(a - k * 0.5f), scale(0x8890A0, 200 - k * 50, 200 - k * 50, 200 - k * 50));
   }
   drawHammer(mxh, myh, glow && (int)(t * 16) % 2);
   if (t > 4.3f && t < 4.8f) boltLine(mxh + rnd(-1, 1), -1, mxh, myh, 0xE0E8FF);
@@ -2240,9 +2243,9 @@ void fxArrow() {
   // Three drones.
   static const Ink DI[] = {{'K', 0x40404C}, {'E', 0xFF2010}, {0, 0}};
   float dx[3], dy[3];
-  dx[0] = lerpf(18, 11, ease(seg(1, 2.4f))), dy[0] = 1 + 0.6f * sinf(t * 2.3f);
-  dx[1] = lerpf(18, 10, ease(seg(1.4f, 2.8f))), dy[1] = 8 + 0.6f * sinf(t * 2.8f + 1);
-  dx[2] = lerpf(18, 11, ease(seg(1.8f, 3.2f))) + 1.5f * sinf(t * 1.7f), dy[2] = 4.5f + 2.5f * sinf(t * 1.3f);
+  dx[0] = lerpf(18, 11, ease(seg(1, 2.4f))), dy[0] = 1 + 0.6f * fsin(t * 2.3f);
+  dx[1] = lerpf(18, 10, ease(seg(1.4f, 2.8f))), dy[1] = 8 + 0.6f * fsin(t * 2.8f + 1);
+  dx[2] = lerpf(18, 11, ease(seg(1.8f, 3.2f))) + 1.5f * fsin(t * 1.7f), dy[2] = 4.5f + 2.5f * fsin(t * 1.3f);
   for (int i = 0; i < 3; i++)
     if (!hit[i]) drawArt(DRONE, 4, dx[i], dy[i], DI);
 
@@ -2251,7 +2254,7 @@ void fxArrow() {
   bool flipped = false;
   if (t > 6.3f) {
     float p = seg(6.3f, 7.6f);
-    hx = lerpf(1, 6, p), hy = lerpf(2, 6, p) - 4 * sinf(PI * p);
+    hx = lerpf(1, 6, p), hy = lerpf(2, 6, p) - 4 * fsin(PI * p);
     flipped = p > 0.3f && p < 0.65f;
   }
   int ix = roundf(hx), iy = roundf(hy);
@@ -2302,7 +2305,7 @@ void fxArrow() {
     float p = seg(9, 10.6f), r = 1 + 4 * sqrtf(p), k = 1 - p;
     for (int i = 0; i < 10; i++) {
       float a = i * PI / 5 + 0.3f;
-      addAA(ix + 2 + r * cosf(a), 4 + r * sinf(a) + 1.5f * p, scale(i % 2 ? 0xC060FF : 0xFFFFFF, 255 * k, 255 * k, 255 * k));
+      addAA(ix + 2 + r * fcos(a), 4 + r * fsin(a) + 1.5f * p, scale(i % 2 ? 0xC060FF : 0xFFFFFF, 255 * k, 255 * k, 255 * k));
     }
   }
   if (t > 8.4f && t < 9) setPx(ix + 3, iy + 2, 0xF0B080), setPx(ix + 3, iy + 1, 0xF0B080);  // arm up
@@ -2338,13 +2341,13 @@ void fxBark() {
   disc(11.5f, 3, 1.7f, 0x9888C0);
   disc(14.6f, 1.2f, 0.8f, 0xC08068);
   for (int x = 0; x < W; x++) {
-    int top = 7 + (int)(2.5f * (1 + sinf(x * 0.9f + 1)) * fwHash(x + 5));
+    int top = 7 + (int)(2.5f * (1 + fsin(x * 0.9f + 1)) * fwHash(x + 5));
     for (int y = top; y < 15; y++) fb[y][x] = y == top ? 0x0C2018 : 0x050C08;
   }
   rect(0, 15, W - 1, 15, 0x180C1C);
   for (int i = 0; i < 5; i++) {  // glowing plants
     int px = 1 + (int)(fwHash(i * 13 + 2) * 14);
-    float g = 0.6f + 0.4f * sinf(tsec * 1.5f + i * 2);
+    float g = 0.6f + 0.4f * fsin(tsec * 1.5f + i * 2);
     setPx(px, 14, scale(0x20E0C0, 200 * g, 200 * g, 200 * g));
   }
   bool dance = t > 10.8f;
@@ -2353,8 +2356,8 @@ void fxBark() {
     for (int i = 0; i < 22; i++) {
       float st = 7.5f + fwHash(i * 7 + 1) * 1.6f, age = t - st;
       if (age < 0) continue;
-      float k = min(1.0f, age * 2) * (1 - seg(10.5f, 11.5f)) * (0.6f + 0.4f * sinf(tsec * 4 + i));
-      float sx = 1 + fwHash(i * 3 + 9) * 14 + 0.8f * sinf(age * 1.3f + i), sy = 13 - age * (1.2f + fwHash(i) * 1.5f);
+      float k = min(1.0f, age * 2) * (1 - seg(10.5f, 11.5f)) * (0.6f + 0.4f * fsin(tsec * 4 + i));
+      float sx = 1 + fwHash(i * 3 + 9) * 14 + 0.8f * fsin(age * 1.3f + i), sy = 13 - age * (1.2f + fwHash(i) * 1.5f);
       addAA(sx, sy, scale(0xC0FF60, 230 * k, 230 * k, 230 * k));
     }
 
@@ -2438,16 +2441,16 @@ uint32_t dreamColor(float v, uint8_t val = 255) {
   uint16_t h = dream.hue;
   uint8_t sat = 255;
   switch (dream.scheme) {
-    case 0: h += (int32_t)(6000 * sinf(v * TWO_PI)); break;                   // neighbouring colours
-    case 1: h += (int32_t)(32768 * (0.5f - 0.5f * cosf(v * TWO_PI))); break;  // two opposite colours
+    case 0: h += (int32_t)(6000 * fsin(v * TWO_PI)); break;                   // neighbouring colours
+    case 1: h += (int32_t)(32768 * (0.5f - 0.5f * fcos(v * TWO_PI))); break;  // two opposite colours
     case 2: h += (int32_t)(v * 65535); break;                                 // the whole rainbow
-    default: sat = 120 + 135 * (0.5f + 0.5f * sinf(v * TWO_PI)); break;  // one colour, pale to deep
+    default: sat = 120 + 135 * (0.5f + 0.5f * fsin(v * TWO_PI)); break;  // one colour, pale to deep
   }
   return hsv(h + (uint16_t)(uint32_t)(tsec * 300), sat, val);
 }
 
-uint8_t crystal[H][W];
-uint32_t crystalCol[H][W];
+uint8_t crystal[MAXN][MAXN];
+uint32_t crystalCol[MAXN][MAXN];
 int crystalCount;
 
 void crystalSeed() {
@@ -2486,7 +2489,7 @@ void fxDream() {
   if (dreamAge > dreamLen) newDream();
   float T = tsec * dream.spd;
   if (dream.kind < 5) {
-    float ca = cosf(T * dream.rot), sa = sinf(T * dream.rot);
+    float ca = fcos(T * dream.rot), sa = fsin(T * dream.rot);
     for (int py = 0; py < H; py++)
       for (int px = 0; px < W; px++) {
         float x0 = px - 7.5f, y0 = py - 7.5f;
@@ -2497,35 +2500,35 @@ void fxDream() {
         float d = sqrtf(x * x + y * y), a = atan2f(y, x), v;
         switch (dream.kind) {
           case 0:  // plasma
-            v = (sinf(x * dream.f1 + T) + sinf(y * dream.f2 - T * 1.3f) + sinf((x + y) * dream.f3 + T * 0.7f) +
-                 sinf(d * dream.f1 - T)) / 8 + 0.5f;
+            v = (fsin(x * dream.f1 + T) + fsin(y * dream.f2 - T * 1.3f) + fsin((x + y) * dream.f3 + T * 0.7f) +
+                 fsin(d * dream.f1 - T)) / 8 + 0.5f;
             break;
           case 1:  // spiral arms
             v = a * (1 + (int)(dream.f3 * 4)) / TWO_PI + d * dream.f1 * 0.15f - T * 0.2f;
             break;
           case 2: {  // two wandering ripple centres
-            float d1 = hypotf(x - 4 * sinf(T * 0.5f), y - 4 * cosf(T * 0.4f));
-            float d2 = hypotf(x + 4 * sinf(T * 0.3f), y + 3 * cosf(T * 0.6f));
-            v = 0.5f + 0.25f * (sinf(d1 * dream.f1 * 1.5f - T * 2) + sinf(d2 * dream.f2 * 1.5f - T * 2));
+            float d1 = hypotf(x - 4 * fsin(T * 0.5f), y - 4 * fcos(T * 0.4f));
+            float d2 = hypotf(x + 4 * fsin(T * 0.3f), y + 3 * fcos(T * 0.6f));
+            v = 0.5f + 0.25f * (fsin(d1 * dream.f1 * 1.5f - T * 2) + fsin(d2 * dream.f2 * 1.5f - T * 2));
             break;
           }
           case 3:  // warped stripes
-            v = 0.5f + 0.5f * sinf(x * dream.f1 + 2 * sinf(y * dream.f2 + T) + T * 0.5f);
+            v = 0.5f + 0.5f * fsin(x * dream.f1 + 2 * fsin(y * dream.f2 + T) + T * 0.5f);
             break;
           default:  // tunnel
             v = dream.f1 * 3 / (d + 1.5f) + T * 0.3f + a / TWO_PI * (1 + (int)(dream.f3 * 3));
             break;
         }
-        float band = 0.5f + 0.5f * sinf(v * TWO_PI * (1 + dream.scheme % 2));
+        float band = 0.5f + 0.5f * fsin(v * TWO_PI * (1 + dream.scheme % 2));
         fb[py][px] = dreamColor(v * 0.5f, 50 + 205 * band);
       }
   } else if (dream.kind == 5) {  // glowing trails following an invisible current
     fadeAll(225, 225, 225);
     for (int i = 0; i < 16; i++) {
       DreamDot &p = dots[i];
-      float ang = 2 * sinf(p.x * dream.f1 * 0.4f + T) + 2 * cosf(p.y * dream.f2 * 0.4f - T * 0.8f);
-      p.x += cosf(ang) * 6 * sdt();
-      p.y += sinf(ang) * 6 * sdt();
+      float ang = 2 * fsin(p.x * dream.f1 * 0.4f + T) + 2 * fcos(p.y * dream.f2 * 0.4f - T * 0.8f);
+      p.x += fcos(ang) * 6 * sdt();
+      p.y += fsin(ang) * 6 * sdt();
       p.x = fmodf(p.x + W, W), p.y = fmodf(p.y + H, H);
       dreamPlot(p.x, p.y, dreamColor(i / 16.0f + T * 0.05f));
     }
@@ -2562,7 +2565,7 @@ void fxDream() {
     uint8_t dim = crystalCount > 150 ? 255 * (1 - (crystalCount - 150) / 90.0f) : 255;
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++) {
-        uint8_t v = dim * (0.7f + 0.3f * sinf(tsec * 3 + x * 0.9f + y * 1.3f));
+        uint8_t v = dim * (0.7f + 0.3f * fsin(tsec * 3 + x * 0.9f + y * 1.3f));
         fb[y][x] = crystal[y][x] ? scale(crystalCol[y][x], v, v, v) : 0;
       }
   }

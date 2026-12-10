@@ -14,19 +14,44 @@
 #include <Adafruit_NeoPixel.h>
 #include <Adafruit_GFX.h>
 #include <time.h>
+#include <esp_task_wdt.h>
 #include "webpage.h"
+
+// ---- Fast maths ---------------------------------------------------------------
+// The chip's hardware random() waits for fresh noise each call, which is far
+// too slow for effects that roll dice for every pixel; a small xorshift
+// generator (seeded from the hardware) is plenty for pictures.
+uint32_t rngState = 0x9E3779B9;
+inline uint32_t frand() {
+  rngState ^= rngState << 13;
+  rngState ^= rngState >> 17;
+  rngState ^= rngState << 5;
+  return rngState;
+}
+inline long fastRandom(long hi) { return hi > 0 ? (long)(frand() % (uint32_t)hi) : 0; }
+inline long fastRandom(long lo, long hi) { return hi > lo ? lo + (long)(frand() % (uint32_t)(hi - lo)) : lo; }
+#define random fastRandom
+// Quick sine and cosine (within about 0.001), much cheaper than sinf/cosf.
+inline float fsin(float x) {
+  x *= 0.15915494f;
+  x -= floorf(x + 0.5f);
+  float y = 8 * x - 16 * x * fabsf(x);
+  return 0.225f * (y * fabsf(y) - y) + y;
+}
+inline float fcos(float x) { return fsin(x + 1.5707963f); }
 
 // ---- Hardware ---------------------------------------------------------------
 #define LED_PIN        4      // matrix DIN
-#define W              16
-#define H              16
-#define NUM_LEDS       (W * H)
+#define PW             16     // one panel is PW x PW
+#define MAXN           32     // the biggest canvas: four panels in a square
+#define NUM_LEDS       (PW * PW)
 // The LEDs' current is capped at about two-thirds of the power supply's rating
 // (set on the web page). A full-white 16x16 panel can pull ~15 A, far more than
 // a USB-C supply gives: a 3 A supply caps the LEDs at 2000 mA.
 #define PSU_AMPS_DEFAULT 3
 // Four panels can be chained into a 32x32 square (a setting on the web page).
-// Effects still draw on a 16x16 canvas, which is scaled up 2x for four panels.
+// With four panels, effects that know how draw on a 32x32 canvas; the rest
+// (and text, clock and pictures) draw on 16x16, which is scaled up 2x.
 #define MAX_LEDS       (NUM_LEDS * 4)
 
 // Small boards with chip antennas often fail to broadcast at full power.
@@ -83,7 +108,18 @@ struct Config {
 } cfg;
 uint32_t tileTestUntil = 0;  // while set, four panels show their numbers instead
 
-uint32_t fb[H][W];           // frame buffer, 0xRRGGBB, (0,0) = top-left
+// The canvas effects draw on: W x H pixels, either 16 or 32 square.
+// S is pixels per 16th of the canvas (1 or 2), SK its inverse, so effects can
+// keep working in 0..16 units: cx(x) turns a pixel into those units.
+int W = PW, H = PW;
+float S = 1, SK = 1;
+inline float cx(int x) { return (x + 0.5f) * SK - 0.5f; }
+// How much of pixel row (or column) p lies past edge e, an edge in 16ths
+// (for S = 1 that is y + 1 - e). Gives smooth edges at any canvas size.
+inline float covAt(int p, float e) { return constrain(p + 1 - e * S, 0.0f, 1.0f); }
+// The other way: a position in 16ths to canvas pixels (for drawing).
+inline float nx(float u) { return (u + 0.5f) * S - 0.5f; }
+uint32_t fb[MAXN][MAXN];     // frame buffer, 0xRRGGBB, (0,0) = top-left
 uint8_t imgBuf[IMG_BYTES];
 bool apMode = false;
 uint32_t saveAt = 0;
@@ -91,18 +127,20 @@ String notice;               // one-off message scrolled over everything (IP etc
 int noticeRepeats = 0;
 
 float frameDt = 0, tsec = 0;
-float textX = W, noticeX = W;
+float textX = PW, noticeX = PW;
 uint32_t lastFrame = 0, lastCycle = 0;
+float fpsNow = 0, drawMs = 0;  // measured frame rate, and time spent drawing each frame
 uint8_t lastMode = 255, lastEffect = 255;
 bool fxFresh = true;         // true on the first frame of an effect
 uint8_t fadeLevel = 255;     // dims the whole panel (kept at full; transitions blend instead)
 // Transitions: when the picture changes, the last frame shown melts into the
 // new one with a randomly chosen style (crossfade, dissolve, sweep or ripple).
 #define TRANS_MS       1600
-uint32_t shownFb[H][W];      // what is on the LEDs right now
-uint32_t prevFb[H][W];       // the frame we are transitioning away from
-uint32_t liveFb[H][W];       // the new item's own frame, kept clean for the effect
-uint8_t transN[H][W];        // per-pixel delay for the current transition style
+// These are at the LEDs' size (16 or 32 square), whatever the canvas is.
+int ON = PW;                 // output size: PW, or 2 * PW for four panels
+uint32_t shownFb[MAXN][MAXN];  // what is on the LEDs right now
+uint32_t prevFb[MAXN][MAXN];   // the frame we are transitioning away from
+uint8_t transN[MAXN][MAXN];    // per-pixel delay for the current transition style
 uint32_t transAt = 0;
 uint8_t lastSlot = 255;
 
@@ -123,27 +161,27 @@ inline void turnXY(int &x, int &y, int n, int turns) {
 }
 // The LED number of (x, y) within one panel, from its wiring settings.
 uint16_t wireIndex(int x, int y) {
-  if (cfg.corner & 1) x = W - 1 - x;
-  if (cfg.corner & 2) y = H - 1 - y;
+  if (cfg.corner & 1) x = PW - 1 - x;
+  if (cfg.corner & 2) y = PW - 1 - y;
   int major = cfg.vertical ? x : y;
   int minor = cfg.vertical ? y : x;
-  if (cfg.serpentine && (major & 1)) minor = W - 1 - minor;
-  return major * W + minor;
+  if (cfg.serpentine && (major & 1)) minor = PW - 1 - minor;
+  return major * PW + minor;
 }
 uint16_t ledIndex(int x, int y) {
-  turnXY(x, y, W, cfg.rotate);
+  turnXY(x, y, PW, cfg.rotate);
   return wireIndex(x, y);
 }
 // Four panels: (X, Y) on the 32x32 square. Also says which panel in the chain
 // it lands on and where on that panel, for the panel test.
 int tK, tLX, tLY;
 uint16_t ledIndex4(int X, int Y) {
-  turnXY(X, Y, 2 * W, cfg.rotate);
-  int pos = (Y >= H ? 2 : 0) + (X >= W ? 1 : 0), k = 0;
+  turnXY(X, Y, 2 * PW, cfg.rotate);
+  int pos = (Y >= PW ? 2 : 0) + (X >= PW ? 1 : 0), k = 0;
   while (k < 3 && cfg.tilePos[k] != pos) k++;
-  int lx = X % W, ly = Y % H;
+  int lx = X % PW, ly = Y % PW;
   tK = k, tLX = lx, tLY = ly;
-  turnXY(lx, ly, W, cfg.tileRot[k]);
+  turnXY(lx, ly, PW, cfg.tileRot[k]);
   return k * NUM_LEDS + wireIndex(lx, ly);
 }
 // The panel test: each panel shows its place in the chain as a big number,
@@ -161,14 +199,48 @@ uint32_t tileTestColor(int k, int x, int y) {
   if (x >= 5 && y >= 3 && x < 11 && y < 13 && DIG[k][(y - 3) / 2][(x - 5) / 2] == 'X') return 0xFFFFFF;
   return BG[k];
 }
+// Sends the strip's colours to the LEDs. The NeoPixel library's own show()
+// waits forever on the chip's RMT peripheral with its smallest buffer; with
+// 1024 LEDs and busy Wi-Fi that could stall now and then until the watchdog
+// restarted the panel. This uses a bigger buffer and gives up after 100 ms,
+// so a hiccup costs one frame instead.
+rmt_data_t *ledBits = nullptr;
+uint32_t ledErrors = 0;  // sends that failed or timed out (shown in /api/state)
+size_t ledBitsN = 0;
+bool ledRmtReady = false;
+void ledShow() {
+  size_t need = strip.numPixels() * 24;
+  if (need > ledBitsN) {
+    free(ledBits);
+    ledBits = (rmt_data_t *)malloc(need * sizeof(rmt_data_t));
+    ledBitsN = ledBits ? need : 0;
+    if (!ledBits) return;
+  }
+  if (!ledRmtReady) {
+    ledRmtReady = rmtInit(LED_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_4, 10000000);  // 0.1 us ticks
+    if (!ledRmtReady) return;
+  }
+  const uint8_t *px = strip.getPixels();  // already in the LEDs' GRB order
+  rmt_data_t *b = ledBits;
+  for (size_t i = 0; i < strip.numPixels() * 3; i++)
+    for (int k = 7; k >= 0; k--, b++) {
+      bool one = px[i] >> k & 1;
+      b->level0 = 1, b->duration0 = one ? 8 : 4, b->level1 = 0, b->duration1 = one ? 4 : 8;
+    }
+  if (!rmtWrite(LED_PIN, ledBits, need, 100)) ledErrors++;
+}
+
 // Sets how many LEDs the strip drives. Going down to one panel blanks the
 // other three first, so they don't freeze on an old frame.
 void applyPanels() {
   uint16_t want = cfg.panels == 4 ? MAX_LEDS : NUM_LEDS;
+  ON = cfg.panels == 4 ? 2 * PW : PW;
   if (strip.numPixels() == want) return;
+  transAt = 0;  // the old frame was a different size
+  memset(shownFb, 0, sizeof(shownFb));
   if (strip.numPixels() > want) {
     strip.clear();
-    strip.show();
+    ledShow();
   }
   strip.updateLength(want);
 }
@@ -195,22 +267,21 @@ uint32_t hsv(uint16_t hue, uint8_t sat = 255, uint8_t val = 255) {
   return Adafruit_NeoPixel::gamma32(Adafruit_NeoPixel::ColorHSV(hue, sat, val));
 }
 
-// Push the frame buffer to the LEDs with brightness and the power limit applied.
+// Push what is shown (shownFb, ON x ON) to the LEDs with brightness and the
+// power limit applied. Four panels can show the panel test instead.
 void pushFrame() {
-  // One panel shows the frame as it is; four show it scaled up 2x (or the panel test).
-  bool four = cfg.panels == 4;
+  bool four = ON == 2 * PW;
   bool test = four && tileTestUntil && (int32_t)(millis() - tileTestUntil) < 0;
   if (!test) tileTestUntil = 0;
-  int n = four ? 2 * W : W;
   auto px = [&](int X, int Y, uint16_t &idx) -> uint32_t {
-    if (!four) return idx = ledIndex(X, Y), fb[Y][X];
+    if (!four) return idx = ledIndex(X, Y), shownFb[Y][X];
     idx = ledIndex4(X, Y);
-    return test ? tileTestColor(tK, tLX, tLY) : fb[Y >> 1][X >> 1];
+    return test ? tileTestColor(tK, tLX, tLY) : shownFb[Y][X];
   };
   uint16_t idx;
   uint32_t sum = 0;
-  for (int Y = 0; Y < n; Y++)
-    for (int X = 0; X < n; X++) {
+  for (int Y = 0; Y < ON; Y++)
+    for (int X = 0; X < ON; X++) {
       uint32_t c = px(X, Y, idx);
       sum += (c >> 16 & 0xFF) + (c >> 8 & 0xFF) + (c & 0xFF);
     }
@@ -221,18 +292,33 @@ void pushFrame() {
   uint32_t limit = cfg.psuAmps * 2000UL / 3;
   if (ma > limit) bri = (uint64_t)bri * limit / ma;
   const uint32_t FULL = 255UL * 255UL;
-  for (int Y = 0; Y < n; Y++)
-    for (int X = 0; X < n; X++) {
+  for (int Y = 0; Y < ON; Y++)
+    for (int X = 0; X < ON; X++) {
       uint32_t c = px(X, Y, idx);
       strip.setPixelColor(idx, (c >> 16 & 0xFF) * bri / FULL, (c >> 8 & 0xFF) * bri / FULL, (c & 0xFF) * bri / FULL);
     }
-  strip.show();
+  ledShow();
+}
+
+// Copies the canvas into shownFb at the LEDs' size, scaling a 16x16 canvas
+// up 2x for four panels.
+void presentCanvas() {
+  int k = ON / W;
+  for (int Y = 0; Y < ON; Y++)
+    for (int X = 0; X < ON; X++) shownFb[Y][X] = fb[Y / k][X / k];
+}
+
+// Sets the canvas size. Effects that can draw at 32x32 get it on four panels.
+void setCanvas(int n) {
+  W = H = n;
+  S = n / (float)PW;
+  SK = 1 / S;
 }
 
 // Adafruit_GFX target that draws text into the frame buffer in full colour.
 class FbGfx : public Adafruit_GFX {
  public:
-  FbGfx() : Adafruit_GFX(W, H) {}
+  FbGfx() : Adafruit_GFX(PW, PW) {}
   uint32_t ink = 0xFFFFFF;
   bool rainbow = false;
   void drawPixel(int16_t x, int16_t y, uint16_t) override {
@@ -253,14 +339,14 @@ void fxPlasma() {
   float t = tsec;
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float dx = x - 7.5f, dy = y - 7.5f;
-      float v = sinf(x * 0.35f + t) + sinf(y * 0.3f - t * 0.8f) + sinf((x + y) * 0.25f + t * 0.6f) +
-                sinf(sqrtf(dx * dx + dy * dy) * 0.45f - t * 1.2f);
+      float X = cx(x), Y = cx(y), dx = X - 7.5f, dy = Y - 7.5f;
+      float v = fsin(X * 0.35f + t) + fsin(Y * 0.3f - t * 0.8f) + fsin((X + Y) * 0.25f + t * 0.6f) +
+                fsin(sqrtf(dx * dx + dy * dy) * 0.45f - t * 1.2f);
       fb[y][x] = hsv((uint16_t)((v + 4) * 8192));
     }
 }
 
-uint8_t heat[W][H];  // y = 0 is the bottom row
+uint8_t heat[MAXN][MAXN];  // y = 0 is the bottom row
 uint32_t heatColor(uint8_t t) {
   uint8_t t192 = t * 191 / 255, ramp = (t192 & 63) << 2;
   if (t192 >= 128) return 0xFFFF00 | ramp;
@@ -270,10 +356,12 @@ uint32_t heatColor(uint8_t t) {
 
 void fxFire() {
   static float acc;
-  for (int n = ticks(acc, 25); n > 0; n--) {
+  // On a taller canvas the fire steps twice as often and cools half as much
+  // per step, so the flames still reach the same height on the panel.
+  for (int n = ticks(acc, 25 * S); n > 0; n--) {
     for (int x = 0; x < W; x++)
-      for (int y = 0; y < H; y++) heat[x][y] = max(0, heat[x][y] - (int)random(0, 30));
-    uint8_t next[W][H];
+      for (int y = 0; y < H; y++) heat[x][y] = max(0, heat[x][y] - (int)random(0, S > 1 ? 21 : 30));
+    uint8_t next[MAXN][MAXN];
     memcpy(next, heat, sizeof(heat));
     for (int x = 0; x < W; x++)
       for (int y = H - 1; y >= 2; y--) {
@@ -288,17 +376,19 @@ void fxFire() {
     for (int y = 0; y < H; y++) fb[H - 1 - y][x] = heatColor(heat[x][y]);
 }
 
-int8_t drops[W];
+int8_t drops[MAXN];
 void fxMatrix() {
   static float acc;
-  for (int n = ticks(acc, 12); n > 0; n--) {
-    fadeAll(120, 200, 120);
+  bool hi = S > 1;  // twice the rows: step twice as often with shorter fades
+  for (int n = ticks(acc, 12 * S); n > 0; n--) {
+    if (hi) fadeAll(175, 226, 175);
+    else fadeAll(120, 200, 120);
     for (int x = 0; x < W; x++) {
       if (drops[x] >= 0) {
         setPx(x, drops[x] - 1, 0x00C828);
         setPx(x, drops[x], 0xB4FFB4);
         if (++drops[x] > H + 2) drops[x] = -1;
-      } else if (random(100) < 6) {
+      } else if (random(100) < (hi ? 3 : 6)) {
         drops[x] = 0;
       }
     }
@@ -309,7 +399,7 @@ void fxTwinkle() {
   static float acc;
   for (int n = ticks(acc, 20); n > 0; n--) {
     fadeAll(225, 225, 225);
-    for (int k = 0; k < 2; k++) setPx(random(W), random(H), hsv(random(65536), 200));
+    for (int k = 0; k < 2 * S * S - (S > 1 ? 2 : 0); k++) setPx(random(W), random(H), hsv(random(65536), 200));
   }
 }
 
@@ -318,7 +408,7 @@ void fxTwinkle() {
 
 inline uint16_t hueOf(float v) { return (uint16_t)(int32_t)v; }
 inline uint32_t rgb(uint8_t r, uint8_t g, uint8_t b) { return (uint32_t)r << 16 | g << 8 | b; }
-inline float rnd(float a, float b) { return a + (b - a) * (esp_random() / 4294967295.0f); }
+inline float rnd(float a, float b) { return a + (b - a) * (frand() / 4294967295.0f); }
 // Repeatable pseudo-random 0..1 for fixed scenery.
 float fwHash(uint32_t i) {
   i = (i ^ 61) ^ (i >> 16);
@@ -363,6 +453,20 @@ void addAA(float x, float y, uint32_t c) {
   for (int i = 0; i < 4; i++) fbAdd(x0 + (i & 1), y0 + (i >> 1), scale(c, w[i], w[i], w[i]));
 }
 
+// Drawing in 16ths, for effects that place things on a 16x16 grid: on a
+// 32x32 canvas a pixel becomes a 2x2 block and a point stays one pixel.
+inline void setPxU(int x, int y, uint32_t c) {
+  int n = S;
+  for (int j = 0; j < n; j++)
+    for (int i = 0; i < n; i++) setPx(x * n + i, y * n + j, c);
+}
+inline void fbAddU(int x, int y, uint32_t c) {
+  int n = S;
+  for (int j = 0; j < n; j++)
+    for (int i = 0; i < n; i++) fbAdd(x * n + i, y * n + j, c);
+}
+inline void addAAU(float x, float y, uint32_t c) { addAA(nx(x), nx(y), c); }
+
 
 // Sprites are rows of characters; 'X' uses spriteInk, '.' is see-through.
 uint32_t spriteInk, candle, eyeWhite, pupil;
@@ -402,7 +506,7 @@ void fxRainbow() {
       {0xFF2000, 0xFF9000, 0xFFF080, 0x900000},  // ember: red, amber, pale gold, dark red
   };
   const int N = 5;
-  float t = tsec, a = t * 0.13f, ca = cosf(a), sa = sinf(a);
+  float t = tsec, a = t * 0.13f, ca = fcos(a), sa = fsin(a);
   float ft = t / 14, fr = ft - floorf(ft), mix = fr < 0.75f ? 0 : (fr - 0.75f) * 4;
   int i0 = (int)floorf(ft) % N, i1 = (i0 + 1) % N;
   mix = mix * mix * (3 - 2 * mix);
@@ -411,24 +515,24 @@ void fxRainbow() {
   float shine = pmod(t * 0.35f, 6) * 8 - 12;
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float px = x - 7.5f, py = y - 7.5f;
+      float px = cx(x) - 7.5f, py = cx(y) - 7.5f;
       float u = px * ca + py * sa, v = -px * sa + py * ca;
-      float w = u + 1.6f * sinf(v * 0.45f + t * 1.1f) + 0.6f * sinf(v * 0.9f - t * 0.7f);
+      float w = u + 1.6f * fsin(v * 0.45f + t * 1.1f) + 0.6f * fsin(v * 0.9f - t * 0.7f);
       float p = pmod(w * 0.2f + t * 0.55f, 4);  // position in the 4-colour loop
       int k = (int)p;
       float f = p - k;
       f = f * f * (3 - 2 * f);
       uint32_t c = Adafruit_NeoPixel::gamma32(lerpColor(pal[k & 3], pal[(k + 1) & 3], f));
       float q = (px + py) * 0.7071f - shine, s = expf(-q * q * 0.45f);
-      float rip = 0.5f + 0.5f * sinf(w * 0.8f - t * 2);
+      float rip = 0.5f + 0.5f * fsin(w * 0.8f - t * 2);
       uint8_t lv = min(255.0f, 185 + 45 * rip + s * 25);
       fb[y][x] = lerpColor(scale(c, lv, lv, lv), 0xFFFFFF, s * 0.5f);
     }
 }
 
 // Game of Life with glowing cells: births bloom in and deaths leave fading trails.
-uint8_t lifeAge[W][H], lifeTone[W][H];
-float lifeGlow[W][H];
+uint8_t lifeAge[MAXN][MAXN], lifeTone[MAXN][MAXN];
+float lifeGlow[MAXN][MAXN];
 uint16_t lifeGen, lifeHue, lifeStale, lifeLow;
 uint32_t lifeHist[6];
 void lifeSeed() {
@@ -447,7 +551,7 @@ void fxLife() {
   static float acc;
   if (fxFresh) memset(lifeGlow, 0, sizeof(lifeGlow));
   for (int n = ticks(acc, 6); n > 0; n--) {
-    uint8_t next[W][H];
+    uint8_t next[MAXN][MAXN];
     int pop = 0;
     for (int x = 0; x < W; x++)
       for (int y = 0; y < H; y++) {
@@ -495,9 +599,9 @@ void fxAurora() {
   float t = tsec;
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      uint32_t c = lerpColor(0x000002, 0x01030A, y / 15.0f), s = x * 31 + y * 7;
-      if (y < 11 && fwHash(s) > 0.93f) {
-        float tw = 0.5f + 0.5f * sinf(t * (1 + fwHash(s + 99) * 2) + fwHash(s + 7) * 6.28f);
+      uint32_t c = lerpColor(0x000002, 0x01030A, cx(y) / 15.0f), s = x * 31 + y * 7;
+      if (cx(y) < 10.5f && fwHash(s) > 1 - 0.07f * SK * SK) {
+        float tw = 0.5f + 0.5f * fsin(t * (1 + fwHash(s + 99) * 2) + fwHash(s + 7) * 6.28f);
         c = lerpColor(c, 0xFFFFFF, (0.08f + 0.18f * fwHash(s + 3)) * tw);
       }
       fb[y][x] = c;
@@ -505,12 +609,13 @@ void fxAurora() {
   for (int L = 0; L < 2; L++) {  // L = 1 is the fainter curtain further back
     float ph = L * 2.7f, base = L ? 5.5f : 8.8f, amp = L ? 0.7f : 1.0f;
     for (int x = 0; x < W; x++) {
-      float edge = base + 1.8f * sinf(x * 0.28f + t * (L ? 0.28f : 0.35f) + ph) + 0.9f * sinf(x * 0.61f - t * 0.5f + ph * 2);
-      float ray = 0.7f + 0.18f * sinf(x * 1.3f + t * 1.5f + ph) + 0.12f * sinf(x * 2.3f - t * 2.1f);
-      float pulse = 0.6f + 0.4f * powf(0.5f + 0.5f * sinf(x * 0.35f - t * 1.2f + ph), 3);
-      float len = 2.6f + 1.2f * sinf(x * 0.4f + t * 0.7f + ph);
+      float X = cx(x);
+      float edge = base + 1.8f * fsin(X * 0.28f + t * (L ? 0.28f : 0.35f) + ph) + 0.9f * fsin(X * 0.61f - t * 0.5f + ph * 2);
+      float ray = 0.7f + 0.18f * fsin(X * 1.3f + t * 1.5f + ph) + 0.12f * fsin(X * 2.3f - t * 2.1f);
+      float pulse = 0.6f + 0.4f * powf(0.5f + 0.5f * fsin(X * 0.35f - t * 1.2f + ph), 3);
+      float len = 2.6f + 1.2f * fsin(X * 0.4f + t * 0.7f + ph);
       for (int y = 0; y < H; y++) {
-        float d = edge - y;  // height above the curtain's bright lower edge
+        float d = edge - cx(y);  // height above the curtain's bright lower edge
         float v = (d >= 0 ? expf(-d / len) * (d < 1 ? 1.25f : 1) : expf(-d * d * 2.2f)) * ray * pulse * amp;
         if (v < 0.03f) continue;
         float up = constrain(d / 5.0f, 0.0f, 1.0f);
@@ -521,9 +626,9 @@ void fxAurora() {
     }
   }
   for (int x = 0; x < W; x++) {  // hills in silhouette
-    float hh = 13.2f + 1.1f * sinf(x * 0.5f + 1) + 0.5f * sinf(x * 1.3f);
+    float X = cx(x), hh = 13.2f + 1.1f * fsin(X * 0.5f + 1) + 0.5f * fsin(X * 1.3f);
     for (int y = 0; y < H; y++) {
-      float cov = constrain(y + 1 - hh, 0.0f, 1.0f);
+      float cov = covAt(y, hh);
       if (cov > 0) fb[y][x] = lerpColor(fb[y][x], 0x000000, cov);
     }
   }
@@ -532,14 +637,14 @@ void fxAurora() {
 void fxLava() {
   float t = tsec * 0.6f, bx[5], by[5];
   for (int i = 0; i < 5; i++) {
-    bx[i] = 7.5f + 5.5f * sinf(t * (0.3f + i * 0.13f) + i * 2.1f);
-    by[i] = 7.5f + 6.5f * sinf(t * (0.23f + i * 0.17f) + i * 1.3f);
+    bx[i] = 7.5f + 5.5f * fsin(t * (0.3f + i * 0.13f) + i * 2.1f);
+    by[i] = 7.5f + 6.5f * fsin(t * (0.23f + i * 0.17f) + i * 1.3f);
   }
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
       float f = 0;
       for (int i = 0; i < 5; i++) {
-        float dx = x - bx[i], dy = y - by[i];
+        float dx = cx(x) - bx[i], dy = cx(y) - by[i];
         f += 6.0f / (dx * dx + dy * dy + 1);
       }
       fb[y][x] = f < 1 ? lerpColor(0x08000C, 0x400010, f * f) : hsv(hueOf(min(f - 1, 2.0f) * 4500));
@@ -547,7 +652,7 @@ void fxLava() {
 }
 
 // The sea from the side: two rolling wave layers with foam, and sunbeams, bubbles and sand below.
-float oceanFoam[W];
+float oceanFoam[MAXN];
 struct OBub { float x, y, v, ph; } obub[7];
 void fxOcean() {
   float dt = sdt(), t = tsec;
@@ -555,24 +660,26 @@ void fxOcean() {
     for (auto &f : oceanFoam) f = 0;
     for (auto &b : obub) b.y = -9;
   }
-  float front[W];
+  float front[MAXN];
   for (int x = 0; x < W; x++) {
-    front[x] = 7.4f + 1.5f * sinf(x * 0.42f - t * 1.4f) + 0.7f * sinf(x * 0.85f + t * 0.8f) + 0.35f * sinf(x * 1.9f - t * 2.2f);
+    float X = cx(x);
+    front[x] = 7.4f + 1.5f * fsin(X * 0.42f - t * 1.4f) + 0.7f * fsin(X * 0.85f + t * 0.8f) + 0.35f * fsin(X * 1.9f - t * 2.2f);
     oceanFoam[x] *= expf(-dt * 1.4f);
     if (front[x] < 6.2f) oceanFoam[x] = max(oceanFoam[x], (6.2f - front[x]) * 1.3f);
   }
   for (int x = 0; x < W; x++) {
-    float back = 5.3f + 0.8f * sinf(x * 0.55f - t * 1.1f + 1) + 0.4f * sinf(x * 1.2f + t * 0.9f), fr = front[x];
+    float X = cx(x), back = 5.3f + 0.8f * fsin(X * 0.55f - t * 1.1f + 1) + 0.4f * fsin(X * 1.2f + t * 0.9f), fr = front[x];
     for (int y = 0; y < H; y++) {
-      uint32_t c = lerpColor(0x000104, 0x030A1C, y / 6.0f);  // sky
-      c = lerpColor(c, 0x041A30, constrain(y + 1 - back, 0.0f, 1.0f));  // the wave behind
-      float df = y - fr;
+      float Y = cx(y);
+      uint32_t c = lerpColor(0x000104, 0x030A1C, Y / 6.0f);  // sky
+      c = lerpColor(c, 0x041A30, covAt(y, back));  // the wave behind
+      float df = Y - fr;
       uint32_t water = lerpColor(0x0E6488, 0x010514, df / 6.0f);
-      float beam = powf(0.5f + 0.5f * sinf(x * 0.7f + y * 0.45f - t * 0.5f) * sinf(x * 0.31f - t * 0.23f + 1), 4);
+      float beam = powf(0.5f + 0.5f * fsin(X * 0.7f + Y * 0.45f - t * 0.5f) * fsin(X * 0.31f - t * 0.23f + 1), 4);
       uint8_t bk = 255 * beam * expf(-max(0.0f, df) / 4.5f);
       water = lerpColor(water, 0x3A90A8, bk / 255.0f * 0.4f);
-      if (y == 15) water = lerpColor(water, 0x1A1408, 0.6f + 0.25f * sinf(x * 1.3f + 2));  // sand
-      c = lerpColor(c, water, constrain(y + 1 - fr, 0.0f, 1.0f));
+      if (Y > 14.5f) water = lerpColor(water, 0x1A1408, 0.6f + 0.25f * fsin(X * 1.3f + 2));  // sand
+      c = lerpColor(c, water, covAt(y, fr));
       if (df > -1 && df < 1.2f) {  // a bright line along the surface, white where it foams
         float e = 1 - fabsf(df - 0.1f) / 1.1f;
         c = lerpColor(c, 0x2A88B0, e * 0.55f);
@@ -587,29 +694,31 @@ void fxOcean() {
       continue;
     }
     b.y -= b.v * dt;
-    float bx = b.x + 0.4f * sinf(b.ph + t * 4);
-    int ix = constrain((int)(bx + 0.5f), 0, W - 1);
+    float bx = b.x + 0.4f * fsin(b.ph + t * 4);
+    int ix = constrain((int)((bx + 0.5f) * S), 0, W - 1);
     if (b.y < front[ix] + 0.8f) {
       b.y = -9;
       continue;
     }
-    addAA(bx, b.y, 0x305868);
+    addAA((bx + 0.5f) * S - 0.5f, (b.y + 0.5f) * S - 0.5f, S > 1 ? 0x4A8090 : 0x305868);
   }
 }
 
 void fxSunset() {
-  float p = 0.5f - 0.5f * cosf(tsec * 0.12f);  // 0 = sun high, 1 = sun set
+  float p = 0.5f - 0.5f * fcos(tsec * 0.12f);  // 0 = sun high, 1 = sun set
   uint32_t top = lerpColor(0x1050C0, 0x100030, p), horizon = lerpColor(0xFFD080, 0xFF2000, p);
   uint32_t sun = lerpColor(0xFFFFA0, 0xFF5000, p), sea = lerpColor(0x103060, 0x000818, p);
   float sunY = 2.5f + p * 12;
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      if (y < 12) {
-        uint32_t c = lerpColor(top, horizon, y / 11.0f);
-        float dx = x - 7.5f, dy = y - sunY, d = sqrtf(dx * dx + dy * dy);
-        fb[y][x] = d < 2.6f ? sun : lerpColor(c, sun, (4.5f - d) / 4.5f * 0.5f);
+      float X = cx(x), Y = cx(y);
+      if (Y < 11.5f) {
+        uint32_t c = lerpColor(top, horizon, Y / 11.0f);
+        float dx = X - 7.5f, dy = Y - sunY, d = sqrtf(dx * dx + dy * dy);
+        uint32_t glow = lerpColor(c, sun, (4.5f - d) / 4.5f * 0.5f);
+        fb[y][x] = lerpColor(glow, sun, constrain((2.6f - d) * S + 0.5f, 0.0f, 1.0f));
       } else {
-        bool shimmer = fabsf(x - 7.5f) < 3 - (y - 12) * 0.4f && sinf(x * 3 + y * 5 + tsec * 6) > -0.2f;
+        bool shimmer = fabsf(X - 7.5f) < 3 - (Y - 12) * 0.4f && fsin(X * 3 + Y * 5 + tsec * 6) > -0.2f;
         fb[y][x] = shimmer && sunY < 12 ? lerpColor(sea, sun, 0.55f) : sea;
       }
     }
@@ -632,12 +741,13 @@ void fxStars() {
     starClock = 0;
   }
   starClock += dt;
-  float ph = fmodf(starClock, 18), boost = ph > 14 ? sinf((ph - 14) / 4 * PI) : 0;
-  float v = 0.35f + 0.12f * sinf(starClock * 0.4f) + 2.2f * boost * boost;
-  float cx = 7.5f + 1.5f * sinf(starClock * 0.21f), cy = 7.5f + 1.2f * sinf(starClock * 0.17f + 1);
+  float ph = fmodf(starClock, 18), boost = ph > 14 ? fsin((ph - 14) / 4 * PI) : 0;
+  float v = 0.35f + 0.12f * fsin(starClock * 0.4f) + 2.2f * boost * boost;
+  float ox = 7.5f + 1.5f * fsin(starClock * 0.21f), oy = 7.5f + 1.2f * fsin(starClock * 0.17f + 1);
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float n = sinf(x * 0.35f + starClock * 0.15f) + sinf(y * 0.3f - starClock * 0.11f) + sinf((x - y) * 0.22f + starClock * 0.07f);
+      float X = cx(x), Y = cx(y);
+      float n = fsin(X * 0.35f + starClock * 0.15f) + fsin(Y * 0.3f - starClock * 0.11f) + fsin((X - Y) * 0.22f + starClock * 0.07f);
       uint32_t c = n > 0.6f ? hsv(48000 + n * 4000, 220, (n - 0.6f) * 9) : 0;
       fb[y][x] = boost > 0 ? lerpColor(c, 0x000A20, boost * 0.8f) : c;
     }
@@ -648,18 +758,18 @@ void fxStars() {
       starSpawn(i, 1);
       continue;
     }
-    float hx = cx + s.x / s.z * 7, hy = cy + s.y / s.z * 7;
-    if (hx < -1 || hx > W || hy < -1 || hy > H) {
+    float hx = ox + s.x / s.z * 7, hy = oy + s.y / s.z * 7;
+    if (hx < -1 || hx > PW || hy < -1 || hy > PW) {
       starSpawn(i, rnd(0.8f, 1));
       continue;
     }
-    float tz = s.z + v * 0.06f + 0.005f, tx = cx + s.x / tz * 7, ty = cy + s.y / tz * 7;
+    float tz = s.z + v * 0.06f + 0.005f, tx = ox + s.x / tz * 7, ty = oy + s.y / tz * 7;
     float b = powf(min(1.0f, (1 - s.z) * 1.2f), 2.2f);
-    int steps = max(1, (int)ceilf(sqrtf((hx - tx) * (hx - tx) + (hy - ty) * (hy - ty)) * 2));
+    int steps = max(1, (int)ceilf(sqrtf((hx - tx) * (hx - tx) + (hy - ty) * (hy - ty)) * 2 * S));
     for (int j = 0; j <= steps; j++) {
       float f = (float)j / steps;
       uint8_t k = 255 * b * (0.25f + 0.75f * f) * (steps > 1 ? 0.7f : 1);
-      addAA(tx + (hx - tx) * f, ty + (hy - ty) * f, scale(s.tint, k, k, k));
+      addAA(nx(tx + (hx - tx) * f), nx(ty + (hy - ty) * f), scale(s.tint, k, k, k));
     }
   }
 }
@@ -668,13 +778,14 @@ void fxStars() {
 // ---- Fireworks: rockets with glowing trails over a sleeping town -----------
 enum { SP_ROCKET, SP_STAR, SP_WILLOW, SP_CRACKLE, SP_EMBER };
 struct Spark { float x, y, vx, vy, life, decay; uint16_t hue; uint8_t sat, kind; } sparks[128];
-uint8_t fwTrail[H][W][3];  // glowing light that fades a little every frame
+uint8_t fwTrail[MAXN][MAXN][3];  // glowing light that fades a little every frame
 float fwNext, fwFlash, fwFlashX, fwFlashY;
 uint32_t fwFlashC;
 int fwVolley;
 
 // Adds light at a sub-pixel position, shared over the four nearest pixels.
-void fwAdd(float x, float y, uint32_t c) {
+void fwAdd(float x, float y, uint32_t c) {  // x, y in 16ths
+  x = nx(x), y = nx(y);
   int x0 = floorf(x), y0 = floorf(y);
   float fx = x - x0, fy = y - y0;
   float w[4] = {(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy};
@@ -695,7 +806,7 @@ int fwFree() {
 }
 void fwLaunch() {
   int i = fwFree();
-  if (i >= 0) sparks[i] = {rnd(3, 12), (float)H, rnd(-1.2f, 1.2f), -rnd(13, 15.5f), 1, 0, (uint16_t)random(65536), 255, SP_ROCKET};
+  if (i >= 0) sparks[i] = {rnd(3, 12), (float)PW, rnd(-1.2f, 1.2f), -rnd(13, 15.5f), 1, 0, (uint16_t)random(65536), 255, SP_ROCKET};
 }
 // Bursts: peony (filled ball), ring, golden willow, or two-colour; some crackle.
 void fwBurst(float rx, float ry, float rvx, uint16_t rhue) {
@@ -714,7 +825,7 @@ void fwBurst(float rx, float ry, float rvx, uint16_t rhue) {
     float decay = rnd(0.7f, 0.95f);
     if (willow) hue = 7000 + random(-800, 800), sat = 170, kind = SP_WILLOW, decay = rnd(0.35f, 0.5f);
     if (twoTone && (i & 1)) hue += 32768;
-    *s = {rx, ry, cosf(a) * sp + rvx * 0.3f, sinf(a) * sp - 0.5f, 1, decay, hue, sat, kind};
+    *s = {rx, ry, fcos(a) * sp + rvx * 0.3f, fsin(a) * sp - 0.5f, 1, decay, hue, sat, kind};
   }
   fwFlash = 1, fwFlashX = rx, fwFlashY = ry;
   fwFlashC = willow ? 0xFFC060 : hsv(rhue, 120, 255);
@@ -758,7 +869,7 @@ void fxFireworks() {
     s.vx -= s.vx * drag * dt, s.vy -= s.vy * drag * dt, s.vy += grav * dt;
     s.x += s.vx * dt, s.y += s.vy * dt;
     s.life -= s.decay * dt;
-    if (s.life <= 0 || s.y > H + 1) {
+    if (s.life <= 0 || s.y > PW + 1) {
       s.life = 0;
       continue;
     }
@@ -777,9 +888,9 @@ void fxFireworks() {
   fwFlash = max(0.0f, fwFlash - dt * 5);
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      uint32_t bg = lerpColor(0x000008, 0x060A1C, y / 15.0f);
+      uint32_t bg = lerpColor(0x000008, 0x060A1C, cx(y) / 15.0f);
       if (fwFlash > 0) {
-        float dx = x - fwFlashX, dy = y - fwFlashY;
+        float dx = cx(x) - fwFlashX, dy = cx(y) - fwFlashY;
         float near = max(0.0f, 1 - sqrtf(dx * dx + dy * dy) / 5);
         bg = lerpColor(bg, fwFlashC, fwFlash * (0.04f + 0.35f * near * near));
       }
@@ -787,11 +898,11 @@ void fxFireworks() {
       fb[y][x] = rgb(min(255, (int)(bg >> 16 & 255) + p[0]), min(255, (int)(bg >> 8 & 255) + p[1]), min(255, (int)(bg & 255) + p[2]));
     }
   for (int i = 0; i < 9; i++) {
-    uint8_t v = 16 + 14 * sinf(tsec * (1 + fwHash(i)) * 2 + i);
-    addPx(fwHash(i * 7 + 1) * 16, fwHash(i * 7 + 2) * 10, v * 0x010101u);
+    uint8_t v = 16 + 14 * fsin(tsec * (1 + fwHash(i)) * 2 + i);
+    addPx(fwHash(i * 7 + 1) * W, fwHash(i * 7 + 2) * 10 * S, v * 0x010101u);
   }
   for (int x = 0; x < W; x++) {
-    int h = 1 + (int)(fwHash(x / 2 + 300) * 3);
+    int h = (1 + (int)(fwHash((int)(x * SK) / 2 + 300) * 3)) * S;
     for (int y = H - h; y < H; y++)
       fb[y][x] = (x + y) % 3 == 0 && fwHash(x * 16 + y) > 0.55f ? 0x281804 : 0x020206;
   }
@@ -802,7 +913,7 @@ struct Drop { float x, y, v; bool near; } rain[26];
 struct Splash { float x, age; } splashes[10];
 struct Droplet { float x, y, vx, vy, life; } droplets[16];
 float boltTimer, boltAge;
-int8_t boltX[H], boltBranchY, boltBranchDir;
+int8_t boltX[MAXN], boltBranchY, boltBranchDir;
 int splashNext, dropletNext;
 void rainSpawn(int i, bool top) {  // by index: Arduino can't prototype Drop&
   Drop &d = rain[i];
@@ -825,7 +936,7 @@ void fxRain() {
     for (auto &p : droplets) p.life = 0;
     boltTimer = rnd(4, 9), boltAge = 99;
   }
-  float wind = 0.18f + 0.14f * sinf(tsec * 0.35f) + 0.06f * sinf(tsec * 1.3f);
+  float wind = 0.18f + 0.14f * fsin(tsec * 0.35f) + 0.06f * fsin(tsec * 1.3f);
   // Lightning: a jagged bolt with a side branch, and a double flash.
   boltTimer -= dt, boltAge += dt;
   if (boltTimer <= 0) {
@@ -839,15 +950,16 @@ void fxRain() {
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
       uint32_t c;
-      if (y >= 14) c = lerpColor(0x010103, 0x04060C, 0.5f + 0.5f * sinf(x * 1.3f + tsec * 2 + y));
+      float X = cx(x), Y = cx(y);
+      if (Y > 13.5f) c = lerpColor(0x010103, 0x04060C, 0.5f + 0.5f * fsin(X * 1.3f + tsec * 2 + Y));
       else {
-        c = lerpColor(0x000002, 0x020308, y / 13.0f);
-        if (y < 5) {
-          float n = sinf(x * 0.6f + tsec * 0.4f) + sinf(x * 0.27f - tsec * 0.25f + y);
-          c = lerpColor(c, 0x0A0C14, max(0.0f, (n + 1) / 3) * (1 - y / 5.0f));
+        c = lerpColor(0x000002, 0x020308, Y / 13.0f);
+        if (Y < 4.5f) {
+          float n = fsin(X * 0.6f + tsec * 0.4f) + fsin(X * 0.27f - tsec * 0.25f + Y);
+          c = lerpColor(c, 0x0A0C14, max(0.0f, (n + 1) / 3) * (1 - Y / 5.0f));
         }
       }
-      fb[y][x] = flash > 0 ? lerpColor(c, 0x707890, flash * (y < 14 ? 0.6f : 0.35f)) : c;
+      fb[y][x] = flash > 0 ? lerpColor(c, 0x707890, flash * (Y < 13.5f ? 0.6f : 0.35f)) : c;
     }
   // Rain: far drops are dim and slow and stop short, near ones hit the puddle.
   for (int i = 0; i < 26; i++) {
@@ -855,7 +967,7 @@ void fxRain() {
     d.y += d.v * dt, d.x += d.v * wind * dt;
     if (d.x >= 17) d.x -= 21;
     if (d.y >= (d.near ? 14 : 12.5f)) {
-      if (d.near && d.x >= 0 && d.x < W) {
+      if (d.near && d.x >= 0 && d.x < PW) {
         splashes[splashNext++ % 10] = {d.x, 0};
         for (int j = 0; j < 2; j++) droplets[dropletNext++ % 16] = {d.x, 13.6f, rnd(-3, 3), -rnd(5, 8), 1};
       }
@@ -864,10 +976,11 @@ void fxRain() {
     }
     float len = d.near ? 2.6f : 1.4f;
     uint32_t col = lerpColor(d.near ? 0x4A6CA8 : 0x1A2440, 0xC0C8E0, flash * 0.6f);
-    for (int j = 0; j <= 4; j++) {
-      float f = j / 4.0f;
+    int n = 4 * S;
+    for (int j = 0; j <= n; j++) {
+      float f = j / (float)n;
       uint8_t k = 255 * (0.2f + 0.8f * f) * 0.45f;
-      addAA(d.x - wind * len * (1 - f), d.y - len * (1 - f), scale(col, k, k, k));
+      addAA(nx(d.x - wind * len * (1 - f)), nx(d.y - len * (1 - f)), scale(col, k, k, k));
     }
   }
   for (auto &s : splashes) {
@@ -875,19 +988,23 @@ void fxRain() {
     s.age += dt;
     float rx = 0.6f + s.age * 5, k = max(0.0f, 1 - s.age / 0.45f);
     uint32_t c = scale(0x406090, k * 255, k * 255, k * 255);
-    addAA(s.x - rx, 14, c), addAA(s.x + rx, 14, c);
-    addAA(s.x - rx * 0.7f, 15, c), addAA(s.x + rx * 0.7f, 15, c);
-    if (s.age < 0.08f) addAA(s.x, 14, 0x8090C0);
+    addAA(nx(s.x - rx), nx(14), c), addAA(nx(s.x + rx), nx(14), c);
+    addAA(nx(s.x - rx * 0.7f), nx(15), c), addAA(nx(s.x + rx * 0.7f), nx(15), c);
+    if (s.age < 0.08f) addAA(nx(s.x), nx(14), 0x8090C0);
   }
   for (auto &p : droplets) {
     if (p.life <= 0) continue;
     p.vy += 30 * dt, p.x += p.vx * dt, p.y += p.vy * dt, p.life -= dt * 2.5f;
     if (p.y > 15 || p.life <= 0) p.life = 0;
-    else addAA(p.x, p.y, scale(0x6080B0, p.life * 255, p.life * 255, p.life * 255));
+    else addAA(nx(p.x), nx(p.y), scale(0x6080B0, p.life * 255, p.life * 255, p.life * 255));
   }
-  if (flash > 0.5f) {
-    for (int y = 0; y < 14; y++) fbAdd(boltX[y], y, 0xE0E0FF);
-    for (int i = 1; i <= 4; i++) fbAdd(boltX[boltBranchY] + boltBranchDir * i, boltBranchY + i, 0x8080C0);
+  if (flash > 0.5f) {  // drawn as a thin line joining the bolt's points
+    for (int y = 0; y < 14 * S; y++) {
+      float u = y * SK, f = u - (int)u;
+      fbAdd(nx(boltX[(int)u] + (boltX[min(13, (int)u + 1)] - boltX[(int)u]) * f) + 0.5f, y, 0xE0E0FF);
+    }
+    for (int i = 1; i <= 4 * S; i++)
+      fbAdd(nx(boltX[boltBranchY] + boltBranchDir * i * SK) + 0.5f, nx(boltBranchY + i * SK) + 0.5f, 0x8080C0);
   }
 }
 
@@ -902,7 +1019,7 @@ void bSpray(float x, float y, uint32_t c, int n, float up, int side) {
     if (s.life > 0) continue;
     float a = side < 0 ? rnd(-PI * 0.95f, -PI * 0.65f) : side > 0 ? rnd(-PI * 0.35f, -PI * 0.05f) : rnd(-PI * 0.95f, -PI * 0.05f);
     float v = rnd(3, 9) * up;
-    s = {x, y, cosf(a) * v, sinf(a) * v, 1, c};
+    s = {x, y, fcos(a) * v, fsin(a) * v, 1, c};
     if (--n <= 0) break;
   }
 }
@@ -935,7 +1052,7 @@ void fxBounce() {
     for (auto &b : balls) {
       b.vy += 34 * h, b.x += b.vx * h, b.y += b.vy * h;
       if (b.x < b.r) b.x = b.r, b.vx = fabsf(b.vx), b.squash = max(b.squash, 0.3f);
-      if (b.x > W - b.r) b.x = W - b.r, b.vx = -fabsf(b.vx), b.squash = max(b.squash, 0.3f);
+      if (b.x > PW - b.r) b.x = PW - b.r, b.vx = -fabsf(b.vx), b.squash = max(b.squash, 0.3f);
       if (b.y < b.r - 1) b.y = b.r - 1, b.vy = fabsf(b.vy) * 0.7f;  // a soft ceiling keeps them in view
       if (b.y > FLOOR - b.r) {
         float hit = b.vy;
@@ -972,7 +1089,7 @@ void fxBounce() {
   // Safety: if a ball's numbers ever go bad, put it back in play.
   for (auto &b : balls) {
     if (!isfinite(b.x) || !isfinite(b.y) || !isfinite(b.vx) || !isfinite(b.vy)) b.x = 8, b.y = 4, b.vx = 3, b.vy = 0;
-    b.x = constrain(b.x, b.r, W - b.r), b.y = constrain(b.y, -4.0f, FLOOR - b.r);
+    b.x = constrain(b.x, b.r, PW - b.r), b.y = constrain(b.y, -4.0f, FLOOR - b.r);
     b.vx = constrain(b.vx, -30.0f, 30.0f), b.vy = constrain(b.vy, -40.0f, 40.0f);
   }
   // Remember where each ball has been, for its trail.
@@ -988,11 +1105,12 @@ void fxBounce() {
 
   // The room: a dim back wall lit softly from above, and a glossy floor.
   auto wall = [](int x, int y) {
-    float ex = (x - 7.5f) * 0.7f, ey = y + 2.0f;
+    float ex = (cx(x) - 7.5f) * 0.7f, ey = cx(y) + 2.0f;
     float k = bClamp(1 - sqrtf(ex * ex + ey * ey) / 15);
     return lerpColor(0x161236, 0x54448A, k);
   };
-  for (int y = 0; y < FLOOR; y++)
+  const int FL = FLOOR * S;  // the first floor row on the canvas
+  for (int y = 0; y < FL; y++)
     for (int x = 0; x < W; x++) fb[y][x] = wall(x, y);
   // Faint trails behind fast balls.
   for (auto &b : balls) {
@@ -1000,8 +1118,8 @@ void fxBounce() {
     if (sp < 8) continue;
     for (int k = 1; k < 6; k++) {
       float a = (1 - k / 6.0f) * 0.3f * bClamp((sp - 8) / 10);
-      int tx = floorf(b.hx[k]), ty = floorf(b.hy[k]);
-      for (int e = 0; e < 4; e++) bBlend(tx - 1 + (e & 1), ty - 1 + (e >> 1), b.c, a);
+      int tx = floorf(b.hx[k]) * S - S, ty = floorf(b.hy[k]) * S - S, n = 2 * S;
+      for (int e = 0; e < n * n; e++) bBlend(tx + e % n, ty + e / n, b.c, a);
     }
   }
   // Sparks from the landings and knocks.
@@ -1009,20 +1127,20 @@ void fxBounce() {
     if (s.life <= 0) continue;
     s.vy += 30 * dt, s.x += s.vx * dt, s.y += s.vy * dt, s.life -= dt * 1.8f;
     if (s.y > FLOOR - 0.2f && s.vy > 0) s.y = FLOOR - 0.2f, s.vy *= -0.4f, s.vx *= 0.7f;
-    if (!isfinite(s.x) || !isfinite(s.y) || s.x < -2 || s.x > W + 2) s.life = 0;
-    if (s.life > 0) addAA(s.x - 0.5f, s.y - 0.5f, bScale(lerpColor(s.c, 0xFFFFFF, 0.35f), s.life * 0.8f));
+    if (!isfinite(s.x) || !isfinite(s.y) || s.x < -2 || s.x > PW + 2) s.life = 0;
+    if (s.life > 0) addAA(s.x * S - 0.5f, s.y * S - 0.5f, bScale(lerpColor(s.c, 0xFFFFFF, 0.35f), s.life * 0.8f));
   }
   // The balls: shaded spheres lit from the top left, with a bright highlight.
   for (auto &b : balls) {
     b.squash = max(0.0f, b.squash - dt * 4.5f);
     float s = b.squash * 0.45f, rx = b.r * (1 + s), ry = b.r * (1 - s);
     float cy = b.y + (b.y > FLOOR - b.r - 0.3f ? b.r - ry : 0);  // squash down onto the floor
-    int y0 = max(0, (int)floorf(cy - ry - 1)), y1 = min(H - 1, (int)(cy + ry + 1));
-    int x0 = max(0, (int)floorf(b.x - rx - 1)), x1 = min(W - 1, (int)(b.x + rx + 1));
+    int y0 = max(0, (int)floorf((cy - ry - 1) * S)), y1 = min(H - 1, (int)((cy + ry + 1) * S));
+    int x0 = max(0, (int)floorf((b.x - rx - 1) * S)), x1 = min(W - 1, (int)((b.x + rx + 1) * S));
     for (int y = y0; y <= y1; y++)
       for (int x = x0; x <= x1; x++) {
-        float dx = (x + 0.5f - b.x) / rx, dy = (y + 0.5f - cy) / ry, d = sqrtf(dx * dx + dy * dy);
-        float cov = bClamp((1 - d) * min(rx, ry) + 0.5f);
+        float dx = ((x + 0.5f) * SK - b.x) / rx, dy = ((y + 0.5f) * SK - cy) / ry, d = sqrtf(dx * dx + dy * dy);
+        float cov = bClamp((1 - d) * min(rx, ry) * S + 0.5f);
         if (cov <= 0) continue;
         float nz = sqrtf(max(0.0f, 1 - min(1.0f, d * d)));
         float diff = max(0.0f, -0.48f * dx - 0.62f * dy + 0.62f * nz);
@@ -1034,29 +1152,30 @@ void fxBounce() {
     b.hit = max(0.0f, b.hit - dt * 3);
   }
   // The floor: a polished surface that mirrors the balls, with soft shadows.
-  for (int y = FLOOR; y < H; y++)
+  for (int y = FL; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float k = (1 - (y - FLOOR) * 0.35f) * bClamp(1 - fabsf(x - 7.5f) / 11);
+      float k = (1 - (y - FL) * SK * 0.35f) * bClamp(1 - fabsf(cx(x) - 7.5f) / 11);
       fb[y][x] = lerpColor(0x2A2040, 0x6A5888, k);
-      int my = 2 * FLOOR - 1 - y;  // the row it mirrors
+      int my = 2 * FL - 1 - y;  // the row it mirrors
       uint32_t m = fb[my][x], w = wall(x, my);
       int dr = max(0, (int)(m >> 16 & 255) - (int)(w >> 16 & 255)), dg = max(0, (int)(m >> 8 & 255) - (int)(w >> 8 & 255)),
           db = max(0, (int)(m & 255) - (int)(w & 255));
-      float rk = y == FLOOR ? 0.45f : 0.22f;
+      float rk = y < FL + S ? 0.45f : 0.22f;
       fbAdd(x, y, rgb(dr * rk, dg * rk, db * rk));
     }
   // A soft pool of coloured light where a ball has just landed.
   for (auto &b : balls)
     if (b.hit > 0)
-      for (int y = FLOOR; y < H; y++)
+      for (int y = FL; y < H; y++)
         for (int x = 0; x < W; x++) {
-          float g = b.hit * bClamp(1 - fabsf(x + 0.5f - b.x) / (b.r + 2.5f)) * (y == FLOOR ? 0.55f : 0.3f);
+          float g = b.hit * bClamp(1 - fabsf((x + 0.5f) * SK - b.x) / (b.r + 2.5f)) * (y < FL + S ? 0.55f : 0.3f);
           if (g > 0) bBlend(x, y, lerpColor(b.c, 0xFFFFFF, 0.2f), g);
         }
   for (auto &b : balls) {
     float lift = bClamp((FLOOR - b.r - b.y) / 11), w = b.r * (1.3f - lift * 0.5f), a = 0.6f * (1 - lift * 0.8f);
-    for (int x = max(0, (int)floorf(b.x - w - 1)); x <= min(W - 1, (int)(b.x + w + 1)); x++)
-      bBlend(x, FLOOR, 0x000000, a * bClamp(w - fabsf(x + 0.5f - b.x) + 0.5f));
+    for (int x = max(0, (int)floorf((b.x - w - 1) * S)); x <= min(W - 1, (int)((b.x + w + 1) * S)); x++)
+      for (int y = FL; y < FL + S; y++)
+        bBlend(x, y, 0x000000, a * bClamp((w - fabsf((x + 0.5f) * SK - b.x)) * S + 0.5f));
   }
   gammaAll();
 }
@@ -1065,8 +1184,8 @@ void fxSpiral() {
   float t = tsec;
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float dx = x - 7.5f, dy = y - 7.5f, d = sqrtf(dx * dx + dy * dy), a = atan2f(dy, dx);
-      float v = 0.5f + 0.5f * sinf(3 * a + d * 0.9f - t * 3);
+      float dx = cx(x) - 7.5f, dy = cx(y) - 7.5f, d = sqrtf(dx * dx + dy * dy), a = atan2f(dy, dx);
+      float v = 0.5f + 0.5f * fsin(3 * a + d * 0.9f - t * 3);
       fb[y][x] = hsv(hueOf(a * 10430 + d * 3000 - t * 6000), 255, v * 255);
     }
 }
@@ -1089,25 +1208,25 @@ void fxRipples() {
     rippleNext = rnd(0.25f, 1.3f);
   }
   // Water height: each drop sends out a short train of waves that fades.
-  static float h[H + 2][W + 2];
+  static float h[MAXN + 2][MAXN + 2];
   for (int y = -1; y <= H; y++)
     for (int x = -1; x <= W; x++) {
       float sum = 0;
       for (auto &r : ripples) {
         if (r.age > 6) continue;
-        float dx = x - r.x, dy = y - r.y, d = sqrtf(dx * dx + dy * dy), u = d - 5 * r.age;
+        float dx = cx(x) - r.x, dy = cx(y) - r.y, d = sqrtf(dx * dx + dy * dy), u = d - 5 * r.age;
         if (u > 1.5f || u < -7) continue;
         float e = expf(-(u + 1.5f) * (u + 1.5f) / 5);
-        sum += r.amp * e * cosf(u * 2) * expf(-r.age * 0.7f) / (1 + d * 0.15f);
+        sum += r.amp * e * fcos(u * 2) * expf(-r.age * 0.7f) / (1 + d * 0.15f);
       }
       h[y + 1][x + 1] = sum;
     }
   for (auto &r : ripples) r.age += dt;
   // Shade by height and slope (light from the top-left), with glints.
-  float hueBase = 34000 + 5000 * sinf(tsec * 0.05f);
+  float hueBase = 34000 + 5000 * fsin(tsec * 0.05f);
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float hc = h[y + 1][x + 1], slope = h[y][x] - h[y + 2][x + 2];
+      float hc = h[y + 1][x + 1], slope = (h[y][x] - h[y + 2][x + 2]) * S;
       float shade = constrain(0.35f + hc * 0.35f + slope * 0.5f, 0.0f, 1.0f);
       uint32_t c = hsv(hueBase + hc * 3000, 230, 25 + shade * 150);
       float spec = slope - 0.35f;
@@ -1117,7 +1236,7 @@ void fxRipples() {
   for (auto &r : ripples)
     if (r.age < 0.18f) {
       float k = 1 - r.age / 0.18f;
-      addAA(r.x, r.y, scale(0xFFFFFF, k * 255, k * 255, k * 255));
+      addAA(nx(r.x), nx(r.y), scale(0xFFFFFF, k * 255, k * 255, k * 255));
     }
 }
 
@@ -1182,7 +1301,7 @@ void fxSnake() {
     }
   }
   fill(0);
-  uint8_t pulse = 150 + 100 * sinf(tsec * 8);
+  uint8_t pulse = 150 + 100 * fsin(tsec * 8);
   setPx(foodX, foodY, rgb(pulse, 0, 0));
   for (int i = snakeLen - 1; i >= 0; i--) {
     uint32_t c = i == 0 ? 0xC0FFC0 : hsv(hueOf(21000 + i * 400), 255, max(80, 255 - i * 3));
@@ -1192,7 +1311,7 @@ void fxSnake() {
 }
 
 struct Flake { float x, y, v; } flakes[24];
-uint8_t snowPile[W];
+uint8_t snowPile[MAXN];
 void fxSnow() {
   static bool melting;
   if (fxFresh) {
@@ -1206,13 +1325,13 @@ void fxSnow() {
     for (int x = 0; x < W; x++)
       if (fabsf(x - 7.5f) <= (y - 2) * 0.5f + 0.5f) {
         if ((x * 7 + y * 3) % 5 == 0)
-          setPx(x, y, hsv(hueOf(x * 9000 + y * 5000 + tsec * 2000), 200, 128 + 127 * sinf(tsec * 4 + x * 1.7f + y * 2.3f)));
+          setPx(x, y, hsv(hueOf(x * 9000 + y * 5000 + tsec * 2000), 200, 128 + 127 * fsin(tsec * 4 + x * 1.7f + y * 2.3f)));
         else
           setPx(x, y, 0x005010);
       }
   setPx(7, 13, 0x401800); setPx(8, 13, 0x401800);
   setPx(7, 14, 0x401800); setPx(8, 14, 0x401800);
-  uint8_t star = 180 + 75 * sinf(tsec * 3);
+  uint8_t star = 180 + 75 * fsin(tsec * 3);
   setPx(7, 1, rgb(star, star * 0.8f, 0)); setPx(8, 1, rgb(star, star * 0.8f, 0));
   // Snow piling up, then melting away.
   int total = 0;
@@ -1228,7 +1347,7 @@ void fxSnow() {
   for (int i = 0; i < 24; i++) {
     Flake &f = flakes[i];
     f.y += f.v * sdt();
-    f.x = fmodf(f.x + sinf(tsec * 2 + i) * sdt() * 0.8f + W, W);
+    f.x = fmodf(f.x + fsin(tsec * 2 + i) * sdt() * 0.8f + W, W);
     int fx = f.x;
     if (f.y >= H - 1 - snowPile[fx]) {
       if (!melting && snowPile[fx] < 4) snowPile[fx]++;
@@ -1245,7 +1364,7 @@ const char *const CHASE_GHOST[2][7] = {
 };
 
 void drawChomper(float cx, int dir) {
-  float mouth = 0.1f + 0.7f * fabsf(sinf(tsec * 9));
+  float mouth = 0.1f + 0.7f * fabsf(fsin(tsec * 9));
   for (int y = 4; y < 12; y++)
     for (int x = (int)cx - 4; x <= (int)cx + 4; x++) {
       float dx = x - cx, dy = y - 7.5f;
@@ -1321,36 +1440,36 @@ void fxClouds() {
   for (int k = 0; k < 5; k++) mood[k] = lerpColor(SKY[m0][k], SKY[m1][k], f);
 
   for (int y = 0; y < H; y++) {
-    uint32_t c = lerpColor(mood[0], mood[1], y / 15.0f);
+    uint32_t c = lerpColor(mood[0], mood[1], cx(y) / 15.0f);
     for (int x = 0; x < W; x++) fb[y][x] = c;
   }
   // A soft sun with a glow, behind the clouds.
-  for (int y = 0; y < 9; y++)
-    for (int x = 7; x < W; x++) {
-      float d = sqrtf((x - 12.0f) * (x - 12.0f) + (y - 3.5f) * (y - 3.5f));
-      if (d < 1.6f) fb[y][x] = mood[4];
-      else if (d < 5) fb[y][x] = lerpColor(fb[y][x], mood[4], 0.45f * (1 - (d - 1.6f) / 3.4f));
+  for (int y = 0; y < 9 * S; y++)
+    for (int x = 7 * S; x < W; x++) {
+      float d = sqrtf((cx(x) - 12.0f) * (cx(x) - 12.0f) + (cx(y) - 3.5f) * (cx(y) - 3.5f));
+      if (d < 5) fb[y][x] = lerpColor(fb[y][x], mood[4], 0.45f * (1 - (d - 1.6f) / 3.4f));
+      fb[y][x] = lerpColor(fb[y][x], mood[4], constrain((1.6f - d) * S + 0.5f, 0.0f, 1.0f));
     }
 
   for (int i = 0; i < 5; i++) {
     Cloud &c = clouds[i];
     c.x += c.v * dt;
-    if (c.x - 6 * c.s > W) cloudNew(i, false);
-    float cy = c.y + 0.25f * sinf(tsec * 0.4f + i * 1.7f);
-    int x0 = max(0, (int)(c.x - 6 * c.s)), x1 = min(W - 1, (int)(c.x + 6 * c.s) + 1);
-    int y0 = max(0, (int)(cy - 4 * c.s)), y1 = min(H - 1, (int)(cy + 3 * c.s) + 1);
+    if (c.x - 6 * c.s > PW) cloudNew(i, false);
+    float cy = c.y + 0.25f * fsin(tsec * 0.4f + i * 1.7f);
+    int x0 = max(0, (int)((c.x - 6 * c.s) * S)), x1 = min(W - 1, (int)((c.x + 6 * c.s + 1) * S));
+    int y0 = max(0, (int)((cy - 4 * c.s) * S)), y1 = min(H - 1, (int)((cy + 3 * c.s + 1) * S));
     for (int y = y0; y <= y1; y++)
       for (int x = x0; x <= x1; x++) {
-        float d = 0;
+        float d = 0, X = cx(x), Y = cx(y);
         for (int k = 0; k < 4; k++) {
-          float dx = x - (c.x + c.px[k]), dy = (y - (cy + c.py[k])) * 1.25f;
+          float dx = X - (c.x + c.px[k]), dy = (Y - (cy + c.py[k])) * 1.25f;
           d = max(d, 1 - sqrtf(dx * dx + dy * dy) / c.pr[k]);
         }
         if (d <= 0) continue;
-        float al = min(1.0f, d * 2.4f);
+        float al = min(1.0f, d * 2.4f * (S > 1 ? 0.8f : 1));
         al = al * al * (3 - 2 * al) * c.a;
         // Lit from above: bright tops, shadowed undersides.
-        float h = constrain((y - (cy - 2.6f * c.s)) / (4.2f * c.s), 0.0f, 1.0f);
+        float h = constrain((Y - (cy - 2.6f * c.s)) / (4.2f * c.s), 0.0f, 1.0f);
         uint32_t col = lerpColor(mood[2], mood[3], h * h);
         if (i < 3) col = lerpColor(col, mood[1], 0.3f);  // far clouds fade into the haze
         fb[y][x] = lerpColor(fb[y][x], col, al);
@@ -1366,19 +1485,20 @@ void fxClouds() {
 
 // Starts a transition away from whatever is on the LEDs now.
 void startTransition(uint32_t now) {
-  memcpy(prevFb, shownFb, sizeof(fb));  // includes any transition still in progress
+  memcpy(prevFb, shownFb, sizeof(shownFb));  // includes any transition still in progress
   transAt = now ? now : 1;
   int style = esp_random() % 5;
   bool rev = esp_random() % 2;
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) {
+  float m = (ON - 1) / 2.0f;
+  for (int y = 0; y < ON; y++)
+    for (int x = 0; x < ON; x++) {
       float n;
       switch (style) {
         case 0: n = 0; break;                                                   // crossfade
         case 1: n = (esp_random() & 0xFF) / 255.0f; break;                      // sparkly dissolve
-        case 2: n = (x + y) / 30.0f; break;                                     // diagonal sweep
-        case 3: n = sqrtf((x - 7.5f) * (x - 7.5f) + (y - 7.5f) * (y - 7.5f)) / 10.7f; break;  // ripple from the middle
-        default: n = x / 15.0f; break;                                          // side to side
+        case 2: n = (x + y) / (2.0f * m); break;                                // diagonal sweep
+        case 3: n = sqrtf((x - m) * (x - m) + (y - m) * (y - m)) / (m * 1.427f); break;  // ripple from the middle
+        default: n = x / (2.0f * m); break;                                     // side to side
       }
       if (rev && style >= 2) n = 1 - n;
       transN[y][x] = n * 255;
@@ -1391,6 +1511,20 @@ void resetEffect() {
   memset(drops, -1, sizeof(drops));
   lifeSeed();
   fxFresh = true;
+}
+
+// Effects that draw in full detail on a 32x32 canvas (four panels).
+bool fxHiRes(uint8_t e) {
+  switch (e) {
+    case FX_RAINBOW: case FX_PLASMA: case FX_FIRE: case FX_MATRIX: case FX_TWINKLE: case FX_LIFE:
+    case FX_AURORA: case FX_LAVA: case FX_OCEAN: case FX_SUNSET: case FX_STARS: case FX_FIREWORKS:
+    case FX_RAIN: case FX_BOUNCE: case FX_SPIRAL: case FX_RIPPLES: case FX_CLOUDS: case FX_BREATHE:
+    case FX_FIREFLIES: case FX_KOI: case FX_LEAVES: case FX_CANDLE: case FX_CAMPFIRE: case FX_RAINYWIN:
+    case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
+    case FX_SANDGARDEN: case FX_HOURGLASS: case FX_BREATHEGUIDE:
+      return true;
+    default: return false;
+  }
 }
 
 void drawEffect() {
@@ -1518,7 +1652,7 @@ void drawClock() {
 
 void drawImage() {
   for (int i = 0; i < NUM_LEDS; i++)
-    fb[i / W][i % W] = (uint32_t)imgBuf[i * 3] << 16 | imgBuf[i * 3 + 1] << 8 | imgBuf[i * 3 + 2];
+    fb[i / PW][i % PW] = (uint32_t)imgBuf[i * 3] << 16 | imgBuf[i * 3 + 1] << 8 | imgBuf[i * 3 + 2];
 }
 
 String slotKey(int slot) { return "img" + String(slot); }
@@ -1694,6 +1828,9 @@ void sendState() {
   j += ",\"tpos\":[" + String(cfg.tilePos[0]) + "," + String(cfg.tilePos[1]) + "," + String(cfg.tilePos[2]) + "," + String(cfg.tilePos[3]) + "]";
   j += ",\"trot\":[" + String(cfg.tileRot[0]) + "," + String(cfg.tileRot[1]) + "," + String(cfg.tileRot[2]) + "," + String(cfg.tileRot[3]) + "]";
   j += ",\"psu\":" + String(cfg.psuAmps);
+  j += ",\"lederr\":" + String(ledErrors) + ",\"heap\":" + String(ESP.getFreeHeap());
+  j += ",\"up\":" + String(millis() / 1000) + ",\"reset\":" + String((int)esp_reset_reason());
+  j += ",\"fps\":" + String(fpsNow, 1) + ",\"drawms\":" + String(drawMs, 1) + ",\"canvas\":" + String(W);
   j += ",\"pl\":[";
   for (int i = 0; i < plLen; i++) j += (i ? "," : "") + String(playlist[i]);
   j += "]";
@@ -1819,12 +1956,13 @@ void handleSave() {
   sendState();
 }
 
-// What the panel is showing right now, as 256 hex colours (for previews).
+// What the panel is showing right now, as hex colours row by row (for
+// previews): 256 for one panel, 1024 for four.
 void handleFrame() {
   String out;
-  out.reserve(NUM_LEDS * 6);
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) out += hex6(shownFb[y][x]);
+  out.reserve(ON * ON * 6);
+  for (int y = 0; y < ON; y++)
+    for (int x = 0; x < ON; x++) out += hex6(shownFb[y][x]);
   server.send(200, "text/plain", out);
 }
 
@@ -1930,6 +2068,7 @@ void startWifi() {
 
 // ---- Main -------------------------------------------------------------------
 void setup() {
+  rngState = esp_random() | 1;
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // never stall the animation when nothing is reading the USB port
   prefs.begin("matrix", false);
@@ -1938,7 +2077,7 @@ void setup() {
   tzset();
   strip.begin();
   strip.clear();
-  strip.show();   // blank all four panels' worth, whatever is plugged in
+  ledShow();   // blank all four panels' worth, whatever is plugged in
   applyPanels();
   gfx.setTextWrap(false);
   resetEffect();
@@ -1966,6 +2105,11 @@ void setup() {
   lastFrame = lastCycle = millis();
   if (cfg.autoCycle) nextItem();
   enableLoopWDT();  // if anything ever hangs, restart instead of freezing
+  // The web server can wait up to 5 s for a slow phone on weak Wi-Fi, the
+  // same as the watchdog's default, which restarted the panel now and then.
+  // Allow 20 s: still a restart if something truly hangs.
+  esp_task_wdt_config_t wdt = {.timeout_ms = 20000, .idle_core_mask = 0, .trigger_panic = true};
+  esp_task_wdt_reconfigure(&wdt);
 }
 
 void loop() {
@@ -1996,6 +2140,11 @@ void loop() {
   // Messages and stories play to the end before the playlist moves on.
   bool midway = (cfg.mode == MODE_TEXT && !textPassDone) || (cfg.mode == MODE_EFFECT && isStory(cfg.effect) && !storyDone);
   if (cfg.autoCycle && now - lastCycle > cfg.cycleSecs * 1000UL && !midway) nextItem();
+  // Effects that can draw in full detail get a 32x32 canvas on four panels;
+  // anything else draws at 16x16 and is scaled up.
+  int want = notice.isEmpty() && ON > PW && cfg.mode == MODE_EFFECT && fxHiRes(cfg.effect) ? ON : PW;
+  bool resized = want != W;
+  if (resized) setCanvas(want);
   if (cfg.mode != lastMode || cfg.effect != lastEffect || (cfg.mode == MODE_IMAGE && cfg.slot != lastSlot)) {
     Serial.printf("[fx] mode %d effect %d\n", cfg.mode, cfg.effect);
     if (lastMode != 255) startTransition(now);
@@ -2003,18 +2152,19 @@ void loop() {
     lastMode = cfg.mode;
     lastEffect = cfg.effect;
     lastSlot = cfg.slot;
-  }
+  } else if (resized) resetEffect();
 
   if (!notice.isEmpty()) {
     // In setup mode the hotspot name keeps scrolling until a phone connects.
     if (apMode && WiFi.softAPgetStationNum() > 0) notice = "";
     fill(0);
     if (drawScroll(notice, noticeX, 0xFFFFFF, false) && --noticeRepeats <= 0) notice = "";
-    memcpy(shownFb, fb, sizeof(fb));
+    presentCanvas();
     pushFrame();
     return;
   }
 
+  uint32_t t0 = micros();
   switch (cfg.mode) {
     case MODE_EFFECT: drawEffect(); break;
     case MODE_CLOCK:  fill(0); drawClock(); break;
@@ -2024,18 +2174,24 @@ void loop() {
       break;
     case MODE_IMAGE:  drawImage(); break;
   }
-  // Blend the old picture into the new one, without disturbing the effect's
-  // own frame (many effects build on the previous frame).
+  // Blend the old picture into the new one at the LEDs' size, without
+  // disturbing the effect's own frame (many effects build on the last frame).
+  presentCanvas();
   float tp = transAt ? (now - transAt) / (float)TRANS_MS : 1;
   if (tp < 1) {
-    memcpy(liveFb, fb, sizeof(fb));
-    for (int y = 0; y < H; y++)
-      for (int x = 0; x < W; x++) {
+    for (int y = 0; y < ON; y++)
+      for (int x = 0; x < ON; x++) {
         float f = constrain((tp * 1.6f - transN[y][x] / 255.0f * 0.6f), 0.0f, 1.0f);
-        fb[y][x] = lerpColor(prevFb[y][x], fb[y][x], f * f * (3 - 2 * f));
+        shownFb[y][x] = lerpColor(prevFb[y][x], shownFb[y][x], f * f * (3 - 2 * f));
       }
   } else transAt = 0;
-  memcpy(shownFb, fb, sizeof(fb));
+  drawMs = drawMs * 0.9f + (micros() - t0) / 1000.0f * 0.1f;
   pushFrame();
-  if (tp < 1) memcpy(fb, liveFb, sizeof(fb));
+  // Frames per second, smoothed.
+  static uint32_t fpsAt = 0, fpsCount = 0;
+  fpsCount++;
+  if (now - fpsAt >= 2000) {
+    fpsNow = fpsCount * 1000.0f / (now - fpsAt);
+    fpsAt = now, fpsCount = 0;
+  }
 }

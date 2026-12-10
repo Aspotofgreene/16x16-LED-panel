@@ -21,11 +21,16 @@ inline float sqf(float v) { return v * v; }
 inline void blendPx(int x, int y, uint32_t c, float a) {
   if (x >= 0 && y >= 0 && x < W && y < H && a > 0) fb[y][x] = lerpColor(fb[y][x], c, a);
 }
-// Adds a soft round glow of colour c that fades out at radius r.
-void softGlow(float cx, float cy, float r, uint32_t c, float k = 1) {
-  for (int y = floorf(cy - r); y <= ceilf(cy + r); y++)
-    for (int x = floorf(cx - r); x <= ceilf(cx + r); x++) {
-      float e = clamp01(1 - sqrtf(sqf(x - cx) + sqf(y - cy)) / r);
+inline void blendPxU(int x, int y, uint32_t c, float a) {
+  int n = S;
+  for (int j = 0; j < n; j++)
+    for (int i = 0; i < n; i++) blendPx(x * n + i, y * n + j, c, a);
+}
+// Adds a soft round glow of colour c that fades out at radius r (in 16ths).
+void softGlow(float gx, float gy, float r, uint32_t c, float k = 1) {
+  for (int y = floorf(nx(gy - r)); y <= ceilf(nx(gy + r)); y++)
+    for (int x = floorf(nx(gx - r)); x <= ceilf(nx(gx + r)); x++) {
+      float e = clamp01(1 - sqrtf(sqf(cx(x) - gx) + sqf(cx(y) - gy)) / r);
       e = clamp01(e * e * k);
       if (e > 0.004f) fbAdd(x, y, scale(c, 255 * e, 255 * e, 255 * e));
     }
@@ -46,37 +51,40 @@ void fxFireflies() {
   skyGradient(0x0A1448, 0x2A4C8C, 11);
   for (int i = 0; i < 7; i++) {
     int sx = fwHash(i * 5 + 600) * 16, sy = fwHash(i * 5 + 601) * 5;
-    float tw = 0.5f + 0.5f * sinf(t * (0.8f + fwHash(i + 610)) + i * 2);
-    fbAdd(sx, sy, scale(0x9098C0, 150 * tw, 150 * tw, 150 * tw));
+    float tw = 0.5f + 0.5f * fsin(t * (0.8f + fwHash(i + 610)) + i * 2);
+    fbAdd(sx * S, sy * S, scale(0x9098C0, 150 * tw, 150 * tw, 150 * tw));
   }
   softGlow(12.5f, 2.5f, 3.5f, 0x403C30);
   disc(12.5f, 2.5f, 1.2f, 0xF0E8C0);
   // Tree line: pines and rounded trees, black against the sky.
   static const float PINE[][3] = {{1, 3, 2.2f}, {4.5f, 5, 1.8f}, {9, 4, 2.4f}, {14.5f, 2.5f, 2.2f}};
   for (int x = 0; x < W; x++) {
-    int top = 8 + (int)(fwHash(x + 640) * 1.6f);
+    float X = cx(x), top = 8 + (int)(fwHash((int)(x * SK) + 640) * 1.6f);
     for (auto &p : PINE) {
-      float w = fabsf(x - p[0]);
-      if (w < p[2]) top = min(top, (int)ceilf(p[1] + w / p[2] * (8 - p[1])));
+      float w = fabsf(X - p[0]);
+      if (w < p[2]) top = min(top, S > 1 ? p[1] + w / p[2] * (8 - p[1]) : ceilf(p[1] + w / p[2] * (8 - p[1])));
     }
-    for (int y = top; y < 12; y++) fb[y][x] = 0x020604;
+    for (int y = 0; y < 12 * S; y++) blendPx(x, y, 0x020604, covAt(y, top));
   }
   // The meadow, with grass tips swaying against the trees.
-  for (int y = 11; y < H; y++)
-    for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x184620, 0x22582A, (y - 11) / 4.0f);
+  for (int y = 11 * S; y < H; y++)
+    for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x184620, 0x22582A, (cx(y) - 11) / 4.0f);
+  int n = S;
   for (int x = 0; x < W; x++) {
-    float sw = sinf(t * 0.9f + x * 0.7f);
-    if (fwHash(x * 3 + 650) > 0.35f) setPx(x + (sw > 0.6f), 10, 0x164020);
-    if (fwHash(x * 3 + 651) > 0.65f) setPx(x, 9, 0x12381A);
+    float sw = fsin(t * 0.9f + cx(x) * 0.7f);
+    for (int j = 0; j < n; j++) {
+      if (fwHash(x * 3 + 650) > 0.35f && j < n - (x & 1) * (n > 1)) setPx(x + (sw > 0.6f), 11 * n - 1 - j, 0x164020);
+      if (fwHash(x * 3 + 651) > 0.65f) setPx(x, 10 * n - 1 - j, 0x12381A);
+    }
   }
   // Every half minute a wave of light ripples through them all together.
   float wave = pmod(t, 32);
   for (int i = 0; i < 18; i++) {
     float a = fwHash(i * 11 + 1), b = fwHash(i * 11 + 2), c = fwHash(i * 11 + 3);
     bool far = i >= 13;  // a few far off, among the trees
-    float x = 8 + 7 * sinf(t * (0.05f + 0.05f * a) + a * 20) + 1.2f * sinf(t * 0.37f + b * 9);
-    float y = far ? 7.5f + 1.5f * sinf(t * 0.08f + b * 20)
-                  : 10 + 3.5f * sinf(t * (0.04f + 0.05f * b) + b * 20) + 0.9f * sinf(t * 0.29f + c * 9);
+    float x = 8 + 7 * fsin(t * (0.05f + 0.05f * a) + a * 20) + 1.2f * fsin(t * 0.37f + b * 9);
+    float y = far ? 7.5f + 1.5f * fsin(t * 0.08f + b * 20)
+                  : 10 + 3.5f * fsin(t * (0.04f + 0.05f * b) + b * 20) + 0.9f * fsin(t * 0.29f + c * 9);
     // A quick brightening, a slow fade, then a rest, each on its own rhythm.
     float period = 3.5f + 4 * c, ph = pmod(t + a * 17, period);
     float glow = ph < 0.25f ? smooth01(ph / 0.25f) : 1 - smooth01((ph - 0.25f) / 1.35f);
@@ -84,7 +92,7 @@ void fxFireflies() {
     if (glow <= 0.02f) continue;
     if (far) glow *= 0.5f;
     softGlow(x, y, far ? 1.6f : 2.6f, 0x60C000, glow * 1.5f);
-    addAA(x, y, scale(0xE0FF60, 255 * glow, 255 * glow, 255 * glow));
+    addAAU(x, y, scale(0xE0FF60, 255 * glow, 255 * glow, 255 * glow));
     if (!far && y > 10) softGlow(x, y + 1.5f, 2.2f, 0x305818, glow);  // lighting the grass below
   }
   gammaAll();
@@ -106,8 +114,9 @@ void fxKoi() {
   // Green-blue water, darker at the edges, with slow light patterns.
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float s = sinf(x * 0.5f + t * 0.4f + sinf(y * 0.4f + t * 0.3f)) * sinf(y * 0.45f - t * 0.35f);
-      float edge = clamp01((fabsf(x - 7.5f) + fabsf(y - 7.5f) - 6) / 7);
+      float X = cx(x), Y = cx(y);
+      float s = fsin(X * 0.5f + t * 0.4f + fsin(Y * 0.4f + t * 0.3f)) * fsin(Y * 0.45f - t * 0.35f);
+      float edge = clamp01((fabsf(X - 7.5f) + fabsf(Y - 7.5f) - 6) / 7);
       fb[y][x] = lerpColor(lerpColor(0x146A74, 0x208A90, 0.5f + 0.45f * s), 0x0C4654, edge);
     }
   // Three koi on slow looping paths. Each spine is traced back along the
@@ -117,7 +126,7 @@ void fxKoi() {
   for (int f = 0; f < 3; f++) {
     float w1 = 0.11f + f * 0.025f, w2 = 0.16f + f * 0.02f, p = f * 2.1f;
     auto pos = [&](float tt, float &x, float &y) {
-      x = 8 + 6.5f * sinf(tt * w1 + p) + 0.6f * sinf(tt * 0.5f + f), y = 8 + 6.5f * sinf(tt * w2 + p * 1.7f);
+      x = 8 + 6.5f * fsin(tt * w1 + p) + 0.6f * fsin(tt * 0.5f + f), y = 8 + 6.5f * fsin(tt * w2 + p * 1.7f);
     };
     float tt = t, px = 0, py = 0;
     pos(t, SX[f][0], SY[f][0]);
@@ -131,50 +140,54 @@ void fxKoi() {
     }
     for (int k = 1; k < N; k++) {
       float ex = SX[f][k] - SX[f][k - 1], ey = SY[f][k] - SY[f][k - 1], l = sqrtf(ex * ex + ey * ey) + 1e-3f;
-      float sw = sinf(t * 4.5f + f * 2 - k * 0.9f) * 0.09f * k;
+      float sw = fsin(t * 4.5f + f * 2 - k * 0.9f) * 0.09f * k;
       SX[f][k] += -ey / l * sw, SY[f][k] += ex / l * sw;
     }
   }
   auto halfW = [](float s) { return s < 0.2f ? 0.95f + s * 1.75f : max(0.2f, 1.3f - (s - 0.2f) * 1.4f); };
   // Their shadows on the pond floor first.
-  for (int f = 0; f < 3; f++)
-    for (int y = 0; y < H; y++)
-      for (int x = 0; x < W; x++) {
+  for (int f = 0; f < 3; f++) {
+    float lx = 99, hx = -99, ly = 99, hy = -99;  // only look near the fish
+    for (int k = 0; k < N; k++) lx = min(lx, SX[f][k]), hx = max(hx, SX[f][k]), ly = min(ly, SY[f][k]), hy = max(hy, SY[f][k]);
+    for (int y = max(0, (int)nx(ly - 1)); y <= min(H - 1, (int)nx(hy + 4)); y++)
+      for (int x = max(0, (int)nx(lx - 1)); x <= min(W - 1, (int)nx(hx + 3.5f)); x++) {
         float d, s;
-        nearSeg(SX[f], SY[f], N, x - 1, y - 1.4f, d, s);
-        blendPx(x, y, 0x06303C, clamp01(halfW(s) - d + 0.5f) * 0.4f);
+        nearSeg(SX[f], SY[f], N, cx(x) - 1, cx(y) - 1.4f, d, s);
+        blendPx(x, y, 0x06303C, clamp01((halfW(s) - d) * S + 0.5f) * 0.4f);
       }
+  }
   static const uint32_t BODY[3] = {0xFFF4EC, 0xFF6A10, 0xFFD848};
   static const uint32_t MARK[3] = {0xF02010, 0xFFB050, 0xFFF4C0};
   for (int f = 0; f < 3; f++) {
     float ex = SX[f][N - 1] - SX[f][N - 2], ey = SY[f][N - 1] - SY[f][N - 2], l = sqrtf(ex * ex + ey * ey) + 1e-3f;
     ex /= l, ey /= l;
     // The tail fin fans out behind, flicking from side to side.
-    float flick = sinf(t * 4.5f + f * 2 - 6.5f) * 0.5f;
+    float flick = fsin(t * 4.5f + f * 2 - 6.5f) * 0.5f;
     for (int side = -1; side <= 1; side += 2) {
       float tx = SX[f][N - 1] + ex * 1.3f - ey * (side * 0.9f + flick), ty = SY[f][N - 1] + ey * 1.3f + ex * (side * 0.9f + flick);
-      for (float q = 0.3f; q <= 1; q += 0.35f)
-        blendPx(roundf(lerpf(SX[f][N - 1], tx, q)), roundf(lerpf(SY[f][N - 1], ty, q)), scale(BODY[f], 200, 200, 200), 0.55f);
+      for (float q = 0.3f; q <= 1; q += 0.35f * SK)
+        blendPx(roundf(nx(lerpf(SX[f][N - 1], tx, q))), roundf(nx(lerpf(SY[f][N - 1], ty, q))), scale(BODY[f], 200, 200, 200), 0.55f);
     }
     // Little side fins near the head.
     float hx = SX[f][1] - SX[f][0], hy = SY[f][1] - SY[f][0], hl = sqrtf(hx * hx + hy * hy) + 1e-3f;
-    float fin = 1.5f + 0.25f * sinf(t * 3 + f);
+    float fin = 1.5f + 0.25f * fsin(t * 3 + f);
     for (int side = -1; side <= 1; side += 2)
-      blendPx(roundf(SX[f][1] - hy / hl * fin * side), roundf(SY[f][1] + hx / hl * fin * side), BODY[f], 0.45f);
+      for (float q = 1 - 0.5f * (S - 1); q <= 1; q += 0.5f)  // a longer fin on the big canvas
+        blendPx(roundf(nx(SX[f][1] - hy / hl * fin * side * q)), roundf(nx(SY[f][1] + hx / hl * fin * side * q)), BODY[f], 0.45f);
     // The body: rounded, widest behind the head, tapering to the tail.
     int x0 = 99, x1 = -99, y0 = 99, y1 = -99;
     for (int k = 0; k < N; k++)
       x0 = min(x0, (int)SX[f][k] - 2), x1 = max(x1, (int)SX[f][k] + 2), y0 = min(y0, (int)SY[f][k] - 2), y1 = max(y1, (int)SY[f][k] + 2);
-    for (int y = max(0, y0); y <= min(H - 1, y1); y++)
-      for (int x = max(0, x0); x <= min(W - 1, x1); x++) {
+    for (int y = max(0, (int)(y0 * S)); y <= min(H - 1, (int)((y1 + 1) * S)); y++)
+      for (int x = max(0, (int)(x0 * S)); x <= min(W - 1, (int)((x1 + 1) * S)); x++) {
         float d, s;
-        nearSeg(SX[f], SY[f], N, x, y, d, s);
-        float w = halfW(s), a = clamp01(w - d + 0.5f);
+        nearSeg(SX[f], SY[f], N, cx(x), cx(y), d, s);
+        float w = halfW(s), a = clamp01((w - d) * S + 0.5f);
         if (a <= 0) continue;
         uint32_t c = BODY[f];
-        if (f == 0 && (s < 0.12f || sinf(s * 12 + 1.3f) > 0.35f)) c = MARK[0];  // red patches
+        if (f == 0 && (s < 0.12f || fsin(s * 12 + 1.3f) > 0.35f)) c = MARK[0];  // red patches
         if (f == 1 && d < 0.45f) c = MARK[1];                                        // a pale stripe
-        if (f == 2) c = lerpColor(c, MARK[2], 0.5f + 0.5f * sinf(t * 2 + s * 7));    // a golden sheen
+        if (f == 2) c = lerpColor(c, MARK[2], 0.5f + 0.5f * fsin(t * 2 + s * 7));    // a golden sheen
         c = lerpColor(c, scale(c, 175, 175, 185), clamp01(d / max(0.3f, w)) * 0.6f);
         blendPx(x, y, c, a * 0.95f);
       }
@@ -182,21 +195,30 @@ void fxKoi() {
   // Lily pads, each with its notch, and a pink flower.
   static const float PAD[3][4] = {{3, 3, 2.3f, 0.3f}, {12.5f, 11.5f, 2.7f, 2.4f}, {13, 3.5f, 1.7f, 4}};
   for (int i = 0; i < 3; i++) {
-    float px = PAD[i][0] + 0.25f * sinf(t * 0.2f + i), py = PAD[i][1] + 0.25f * cosf(t * 0.17f + i * 2), R = PAD[i][2];
-    for (int y = floorf(py - R - 1); y <= ceilf(py + R + 1); y++)
-      for (int x = floorf(px - R - 1); x <= ceilf(px + R + 1); x++) {
-        float dx = x - px, dy = y - py, d = sqrtf(dx * dx + dy * dy);
+    float px = PAD[i][0] + 0.25f * fsin(t * 0.2f + i), py = PAD[i][1] + 0.25f * fcos(t * 0.17f + i * 2), R = PAD[i][2];
+    for (int y = floorf(nx(py - R - 1)); y <= ceilf(nx(py + R + 1)); y++)
+      for (int x = floorf(nx(px - R - 1)); x <= ceilf(nx(px + R + 1)); x++) {
+        float dx = cx(x) - px, dy = cx(y) - py, d = sqrtf(dx * dx + dy * dy);
         float da = fabsf(pmod(atan2f(dy, dx) - PAD[i][3] + PI, 2 * PI) - PI);
-        float a = clamp01(R - d + 0.5f) * clamp01((da - 0.3f) * 4 + (d < 0.6f));
+        float a = clamp01((R - d) * S + 0.5f) * clamp01((da - 0.3f) * 4 * S + (d < 0.6f));
         if (a <= 0) continue;
         uint32_t c = lerpColor(0x3A9A2C, 0x206A1C, d / R);
         if (fabsf(fmodf(atan2f(dy, dx) + 7, 1.2f) - 0.6f) < 0.12f && d > 0.8f) c = lerpColor(c, 0x58B040, 0.5f);  // veins
         blendPx(x, y, c, a);
       }
   }
-  setPx(12, 11, 0xFF88B8), setPx(13, 11, 0xFFB0D0), setPx(12, 12, 0xFF70A8), setPx(13, 12, 0xFF88B8);
-  setPx(12, 10, 0xFFC0DC), setPx(11, 11, 0xFFA0C8), setPx(14, 12, 0xFF90C0), setPx(13, 13, 0xFF80B0);
-  blendPx(12, 11, 0xFFE060, 0.6f), blendPx(13, 12, 0xFFE060, 0.3f);
+  if (S > 1) {  // the big canvas gets a proper flower: pointed petals round a gold heart
+    for (int k = 0; k < 8; k++) {
+      float a = k * PI / 4 + 0.3f, L = k & 1 ? 1.6f : 2.1f;
+      for (float q = 0.3f; q <= L; q += 0.25f)
+        blendPx(roundf(nx(12.6f + fcos(a) * q)), roundf(nx(11.6f + fsin(a) * q)), lerpColor(0xFFC8E0, 0xFF5098, q / L), 0.9f);
+    }
+    softGlow(12.6f, 11.6f, 0.9f, 0xFFD040, 1.5f);
+  } else {
+    setPx(12, 11, 0xFF88B8), setPx(13, 11, 0xFFB0D0), setPx(12, 12, 0xFF70A8), setPx(13, 12, 0xFF88B8);
+    setPx(12, 10, 0xFFC0DC), setPx(11, 11, 0xFFA0C8), setPx(14, 12, 0xFF90C0), setPx(13, 13, 0xFF80B0);
+    blendPx(12, 11, 0xFFE060, 0.6f), blendPx(13, 12, 0xFFE060, 0.3f);
+  }
   // Now and then a koi noses the surface and sends out a ring.
   float rp = pmod(t, 7) / 7;
   int n = (int)(t / 7), rf = n % 3;
@@ -206,14 +228,14 @@ void fxKoi() {
   if (n != lastN) lastN = n, rx = SX[rf][0], ry = SY[rf][0];
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float d = sqrtf(sqf(x - rx) + sqf(y - ry));
+      float d = sqrtf(sqf(cx(x) - rx) + sqf(cx(y) - ry));
       float e = clamp01(1 - fabsf(d - rr) * 1.4f) + 0.5f * clamp01(1 - fabsf(d - rr * 0.6f) * 1.6f);
       if (e > 0) fbAdd(x, y, scale(0x507070, 255 * e * rk, 255 * e * rk, 255 * e * rk));
     }
   // A few glints of sky on the water.
   for (int i = 0; i < 3; i++) {
-    float g = sinf(t * (0.9f + i * 0.3f) + i * 2);
-    if (g > 0.85f) fbAdd(fwHash(i + (int)(t / 7) * 3 + 900) * 16, fwHash(i + 950 + (int)(t / 7)) * 16, scale(0xFFFFFF, (g - 0.85f) * 900, (g - 0.85f) * 900, (g - 0.85f) * 900));
+    float g = fsin(t * (0.9f + i * 0.3f) + i * 2);
+    if (g > 0.85f) fbAdd(fwHash(i + (int)(t / 7) * 3 + 900) * W, fwHash(i + 950 + (int)(t / 7)) * H, scale(0xFFFFFF, (g - 0.85f) * 900, (g - 0.85f) * 900, (g - 0.85f) * 900));
   }
   gammaAll();
 }
@@ -229,19 +251,33 @@ void fxLeaves() {
   static const uint32_t SPR[4] = {0xFFA0C0, 0xFFD0E0, 0xFF80A8, 0xFFFFFF};
   skyGradient(lerpColor(0x182040, 0x2060B0, spring), lerpColor(0x804838, 0x90C8F0, spring), 15);
   if (fxFresh)
-    for (auto &l : leaves) l = {rnd(0, W), rnd(-16, 15), rnd(1.2f, 2.2f), rnd(0, 6.28f), rnd(1, 2.2f), (uint8_t)random(4)};
+    for (auto &l : leaves) l = {rnd(0, PW), rnd(-16, 15), rnd(1.2f, 2.2f), rnd(0, 6.28f), rnd(1, 2.2f), (uint8_t)random(4)};
   // A branch across the top.
-  for (int x = 0; x < 11; x++) setPx(x, 1 + x / 4, 0x2A1808);
-  for (int x = 0; x < 10; x += 2) setPx(x + 1, 2 + x / 4, lerpColor(AUT[x % 4], SPR[x % 4], spring));
-  for (int x = 0; x < W; x++) setPx(x, 15, lerpColor(0x3A2010, 0x2A6020, spring));
+  if (S > 1) {  // a smooth, tapering branch with twigs and little leaves
+    for (int x = 0; x < 11 * S; x++) {
+      float X = cx(x), by = 1.4f + X / 4, th = 0.55f - X * 0.03f;
+      for (int y = 0; y < 6 * S; y++) blendPx(x, y, 0x2A1808, clamp01((th - fabsf(cx(y) - by)) * S + 0.5f));
+    }
+    for (int k = 0; k < 5; k++) {
+      float bx = 1 + k * 2, by = 1.4f + bx / 4;
+      uint32_t lc = lerpColor(AUT[(k * 2) % 4], SPR[(k * 2) % 4], spring);
+      softGlow(bx + 0.4f, by + 0.9f, 0.9f, lc, 2.2f);
+      addAAU(bx + 0.4f, by + 0.9f, lc);
+    }
+  } else {
+    for (int x = 0; x < 11; x++) setPx(x, 1 + x / 4, 0x2A1808);
+    for (int x = 0; x < 10; x += 2) setPx(x + 1, 2 + x / 4, lerpColor(AUT[x % 4], SPR[x % 4], spring));
+  }
+  for (int x = 0; x < W; x++) setPxU(x * SK, 15, lerpColor(0x3A2010, 0x2A6020, spring));
   for (auto &l : leaves) {
     l.y += l.v * dt, l.ph += dt * 1.6f;
     if (l.y > 16) l = {rnd(-2, 12), rnd(-4, 0), rnd(1.2f, 2.2f), rnd(0, 6.28f), rnd(1, 2.2f), (uint8_t)random(4)};
-    float x = l.x + l.sw * sinf(l.ph), tilt = cosf(l.ph);
+    float x = l.x + l.sw * fsin(l.ph), tilt = fcos(l.ph);
     uint32_t c = lerpColor(AUT[l.c], SPR[l.c], spring);
     // A leaf is two pixels, tipping as it swings; blossom is a single petal.
-    addAA(x, l.y, c);
-    if (spring < 0.5f) addAA(x + (tilt > 0 ? 0.8f : -0.8f), l.y - 0.5f * fabsf(tilt), scale(c, 170, 170, 170));
+    addAAU(x, l.y, c);
+    if (S > 1) addAAU(x + tilt * 0.45f, l.y + 0.3f, c);  // a fuller leaf on the big canvas
+    if (spring < 0.5f) addAAU(x + (tilt > 0 ? 0.8f : -0.8f), l.y - 0.5f * fabsf(tilt), scale(c, 170, 170, 170));
   }
   gammaAll();
 }
@@ -254,41 +290,46 @@ void fxCandle() {
   int gn = (int)(t / 14);
   float gp = pmod(t, 14);
   bool gusty = fwHash(gn + 700) > 0.35f;
-  float gust = gusty ? sinf(PI * clamp01((gp - 6) / 2.5f)) : 0;
-  float fl = 0.9f + 0.05f * sinf(t * 7.3f) + 0.03f * sinf(t * 13.1f) + 0.03f * sinf(t * 3.1f) - gust * 0.18f * (0.5f + 0.5f * sinf(t * 23));
-  float sway = 0.22f * sinf(t * 1.3f) + 0.1f * sinf(t * 3.7f) + gust * 1.0f * sinf(t * 5.3f);
+  float gust = gusty ? fsin(PI * clamp01((gp - 6) / 2.5f)) : 0;
+  float fl = 0.9f + 0.05f * fsin(t * 7.3f) + 0.03f * fsin(t * 13.1f) + 0.03f * fsin(t * 3.1f) - gust * 0.18f * (0.5f + 0.5f * fsin(t * 23));
+  float sway = 0.22f * fsin(t * 1.3f) + 0.1f * fsin(t * 3.7f) + gust * 1.0f * fsin(t * 5.3f);
   float fx = 7.5f, base = 9.6f, hgt = 6.4f * fl;
   // A dark room, warmed by the glow.
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float d = sqrtf(sqf(x - fx - sway * 0.4f) + sqf((y - 7) * 1.1f)), k = clamp01(1 - d / 10);
+      float d = sqrtf(sqf(cx(x) - fx - sway * 0.4f) + sqf((cx(y) - 7) * 1.1f)), k = clamp01(1 - d / 10);
       fb[y][x] = lerpColor(0x100500, 0x8A4010, k * k * fl);
     }
   // The table, lit beneath the candle.
-  for (int x = 0; x < W; x++) fb[15][x] = lerpColor(0x1A0C04, 0x6A3A18, clamp01(1 - fabsf(x - 7.5f) / 8) * fl);
+  int n = S;
+  for (int y = 15 * n; y < H; y++)
+    for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x1A0C04, 0x6A3A18, clamp01(1 - fabsf(cx(x) - 7.5f) / 8) * fl);
   // A brass dish.
-  for (int x = 3; x <= 12; x++) fb[15][x] = lerpColor(0x7A5018, 0xC89038, clamp01(1 - fabsf(x - 6.5f) / 6) * fl);
-  setPx(4, 14, 0xA07028), setPx(11, 14, 0x805820);
+  for (int y = 15 * n; y < H; y++)
+    for (int x = 3 * n; x < 13 * n; x++) fb[y][x] = lerpColor(0x7A5018, 0xC89038, clamp01(1 - fabsf(cx(x) - 6.5f) / 6) * fl);
+  setPxU(4, 14, 0xA07028), setPxU(11, 14, 0x805820);
   // A wide pillar candle: translucent wax glowing near the top, shaded at the sides.
-  for (int y = 10; y <= 14; y++)
-    for (int x = 5; x <= 10; x++) {
-      uint32_t c = lerpColor(0xF0D8B0, 0x907458, (y - 10) / 4.5f);
-      if (x == 5) c = lerpColor(c, 0xFFF0D0, 0.25f);
-      if (x >= 9) c = scale(c, x == 10 ? 150 : 205, x == 10 ? 140 : 200, x == 10 ? 130 : 195);
+  for (int y = 10 * n; y < 15 * n; y++)
+    for (int x = 5 * n; x < 11 * n; x++) {
+      int xi = x / n;
+      uint32_t c = lerpColor(0xF0D8B0, 0x907458, (cx(y) - 10) / 4.5f);
+      if (x == 5 * n) c = lerpColor(c, 0xFFF0D0, 0.25f);
+      if (n > 1) c = scale(c, 255 - 105 * sqf(clamp01((cx(x) - 7.2f) / 2.8f)), 255 - 115 * sqf(clamp01((cx(x) - 7.2f) / 2.8f)), 255 - 125 * sqf(clamp01((cx(x) - 7.2f) / 2.8f)));
+      else if (xi >= 9) c = scale(c, xi == 10 ? 150 : 205, xi == 10 ? 140 : 200, xi == 10 ? 130 : 195);
       fb[y][x] = c;
     }
   // The melted pool on top glows from the flame, and a drip runs down one side.
-  for (int x = 6; x <= 9; x++) fb[10][x] = lerpColor(0xFFC060, 0xFFE8A0, 0.5f + 0.5f * fl - 0.4f);
-  setPx(5, 10, 0xFFF4D8), setPx(10, 10, 0xE8D0A8);
-  setPx(10, 11, 0xF0DCB4), setPx(10, 12, 0xE0C8A0), setPx(10, 13, 0xC8B090);
+  for (int x = 6; x <= 9; x++) setPxU(x, 10, lerpColor(0xFFC060, 0xFFE8A0, 0.5f + 0.5f * fl - 0.4f));
+  setPxU(5, 10, 0xFFF4D8), setPxU(10, 10, 0xE8D0A8);
+  setPxU(10, 11, 0xF0DCB4), setPxU(10, 12, 0xE0C8A0), setPxU(10, 13, 0xC8B090);
   // The flame: a teardrop with a hot core and a blue base, leaning and stretching.
   softGlow(fx + sway * 0.5f, base - hgt * 0.45f, 3.4f, 0x3A1800, fl);
-  for (int y = 0; y <= 10; y++)
-    for (int x = 3; x <= 12; x++) {
-      float v = (base - y) / hgt;
+  for (int y = 0; y < 11 * n; y++)
+    for (int x = 3 * n; x < 13 * n; x++) {
+      float v = (base - cx(y)) / hgt;
       if (v < -0.15f || v > 1.05f) continue;
-      float cx = fx + sway * v * v, w = 1.7f * powf(clamp01(1 - v), 0.75f) * clamp01(v * 2.2f + 0.45f);
-      float dx = fabsf(x - cx), a = clamp01(w - dx + 0.55f) * clamp01((1.05f - v) * hgt * 0.6f);
+      float mid = fx + sway * v * v, w = 1.7f * powf(clamp01(1 - v), 0.75f) * clamp01(v * 2.2f + 0.45f);
+      float dx = fabsf(cx(x) - mid), a = clamp01((w - dx) * S + 0.55f) * clamp01((1.05f - v) * hgt * 0.6f * S);
       if (a <= 0) continue;
       float in = clamp01(1.25f - dx / max(0.35f, w)), heat = in * (1 - v * 0.6f);
       uint32_t c = heat < 0.35f ? lerpColor(0xA81800, 0xFF6A10, heat / 0.35f)
@@ -299,9 +340,9 @@ void fxCandle() {
   // Smoke after the draught.
   float sm = gusty ? clamp01((gp - 8.4f) * 2) * clamp01(1 - (gp - 8.4f) / 4.5f) : 0;
   for (int s = 0; s < 7 && sm > 0; s++) {
-    float yy = base - hgt - 0.5f - s * 0.9f, xx = fx + sinf(s * 0.9f - t * 1.8f) * s * 0.22f + s * 0.1f;
+    float yy = base - hgt - 0.5f - s * 0.9f, xx = fx + fsin(s * 0.9f - t * 1.8f) * s * 0.22f + s * 0.1f;
     float g = 110 * sm * (1 - s / 7.0f);
-    addAA(xx, yy, rgb(g, g * 0.95f, g * 0.9f));
+    addAAU(xx, yy, rgb(g, g * 0.95f, g * 0.9f));
   }
   gammaAll();
 }
@@ -309,7 +350,7 @@ void fxCandle() {
 // ---- Campfire: lively flames, glowing logs and drifting sparks ----------
 struct Ember { float x, y, vx, vy, life; };
 Ember campSparks[14];
-float fireHeat[H][W];
+float fireHeat[MAXN][MAXN];
 void fxCampfire() {
   float t = tsec, dt = min(0.1f, sdt());
   static float acc = 0;
@@ -319,7 +360,7 @@ void fxCampfire() {
   }
   // Step the flames 30 times a second: heat rises from the logs, drifting
   // with the breeze and cooling as it goes.
-  float wind = 0.6f * sinf(t * 0.35f) + 0.3f * sinf(t * 1.1f);
+  float wind = 0.6f * fsin(t * 0.35f) + 0.3f * fsin(t * 1.1f);
   acc += dt;
   while (acc > 1 / 30.0f) {
     acc -= 1 / 30.0f;
@@ -345,23 +386,33 @@ void fxCampfire() {
   skyGradient(0x060A2A, 0x141838, 11);
   for (int i = 0; i < 9; i++) {
     int sx = fwHash(i * 7 + 400) * 16, sy = fwHash(i * 7 + 401) * 6;
-    float tw = 0.6f + 0.4f * sinf(t * (0.7f + fwHash(i + 410)) + i);
-    fbAdd(sx, sy, scale(0x9098C0, 170 * tw, 170 * tw, 170 * tw));
+    float tw = 0.6f + 0.4f * fsin(t * (0.7f + fwHash(i + 410)) + i);
+    fbAdd(sx * S, sy * S, scale(0x9098C0, 170 * tw, 170 * tw, 170 * tw));
   }
   for (int x = 0; x < W; x++) {
-    int top = 7 + (int)(fwHash(x / 2 + 420) * 2.5f) + (x > 4 && x < 11 ? 2 : 0);
-    for (int y = top; y < 12; y++) fb[y][x] = lerpColor(0x040604, 0x2A1004, clamp01((y - top) / 4.0f) * glow * clamp01(1 - fabsf(x - 7.5f) / 9));
+    int xi = x * SK;
+    int top = 7 + (int)(fwHash(xi / 2 + 420) * 2.5f) + (xi > 4 && xi < 11 ? 2 : 0);
+    if (S > 1) top = 7 + (int)(fwHash(x / 3 + 420) * 2.5f * S) * SK * 2 + (xi > 4 && xi < 11 ? 2 : 0);  // a finer, more ragged treeline
+    for (int y = top * S; y < 12 * S; y++)
+      fb[y][x] = lerpColor(0x040604, 0x2A1004, clamp01((cx(y) - top) / 4.0f) * glow * clamp01(1 - fabsf(cx(x) - 7.5f) / 9));
   }
   // The ground, warm in the firelight.
-  for (int y = 12; y < H; y++)
+  for (int y = 12 * S; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float d = sqrtf(sqf(x - 7.5f) + sqf((y - 13) * 1.6f)), k = clamp01(1 - d / 8.5f);
+      float d = sqrtf(sqf(cx(x) - 7.5f) + sqf((cx(y) - 13) * 1.6f)), k = clamp01(1 - d / 8.5f);
       fb[y][x] = lerpColor(0x140A04, 0x7A3810, k * k * glow);
     }
-  // The flames.
-  for (int y = 1; y <= 13; y++)
+  // The flames (the heat grid is 16x16; a bigger canvas reads it smoothly).
+  auto heatAt = [&](int x, int y) -> float {
+    if (S == 1) return fireHeat[y][x];
+    float u = constrain(cx(x), 0.0f, 14.999f), v = constrain(cx(y), 0.0f, 13.999f);
+    int i = u, j = v;
+    float fu = u - i, fv = v - j;
+    return lerpf(lerpf(fireHeat[j][i], fireHeat[j][i + 1], fu), lerpf(fireHeat[j + 1][i], fireHeat[j + 1][i + 1], fu), fv);
+  };
+  for (int y = S; y < 14 * S; y++)
     for (int x = 0; x < W; x++) {
-      float h = fireHeat[y][x];
+      float h = heatAt(x, y);
       if (h < 0.06f) continue;
       uint32_t c = h < 0.3f ? lerpColor(0x500800, 0xC82800, h / 0.3f)
                    : h < 0.55f ? lerpColor(0xC82800, 0xFF7010, (h - 0.3f) / 0.25f)
@@ -371,17 +422,33 @@ void fxCampfire() {
     }
   // Logs: two angled behind, one across the front, with glowing cracks.
   static const int8_t LOGS[][2] = {{3, 13}, {4, 13}, {5, 12}, {12, 13}, {11, 13}, {10, 12}};
-  for (int i = 0; i < 6; i++) setPx(LOGS[i][0], LOGS[i][1], i % 3 == 0 ? 0x5A3418 : 0x3A200C);
-  for (int x = 4; x <= 11; x++) {
-    bool crack = fwHash(x + 430) > 0.6f;
-    float e = 0.5f + 0.5f * sinf(t * 2.3f + x * 1.9f);
-    setPx(x, 14, crack ? lerpColor(0x802000, 0xFF7010, e) : (x == 4 || x == 11 ? 0x6A4020 : 0x4A2C10));
+  for (int i = 0; i < 6; i++) setPxU(LOGS[i][0], LOGS[i][1], i % 3 == 0 ? 0x5A3418 : 0x3A200C);
+  if (S > 1) {  // the front log: round, with bark, rings at the ends and glowing cracks
+    for (int y = 14 * S; y < 15 * S; y++)
+      for (int x = 4 * S; x < 12 * S; x++) {
+        float e = 0.5f + 0.5f * fsin(t * 2.3f + cx(x) * 1.9f), u = (y - 14 * S + 0.5f) / S;
+        uint32_t c = lerpColor(0x5A3418, 0x3A200C, u);
+        if (fwHash(x + 430) > 0.72f && u > 0.3f) c = lerpColor(0x802000, 0xFF7010, e);
+        if (x < 5 * S || x >= 11 * S) c = lerpColor(x < 5 * S ? 0xD06020 : 0xB04818, 0x6A4020, fabsf(u - 0.5f) * 2);
+        fb[y][x] = c;
+      }
+  } else {
+    for (int x = 4; x <= 11; x++) {
+      bool crack = fwHash(x + 430) > 0.6f;
+      float e = 0.5f + 0.5f * fsin(t * 2.3f + x * 1.9f);
+      setPx(x, 14, crack ? lerpColor(0x802000, 0xFF7010, e) : (x == 4 || x == 11 ? 0x6A4020 : 0x4A2C10));
+    }
+    setPx(4, 14, 0xD06020), setPx(11, 14, 0xB04818);  // glowing log ends
   }
-  setPx(4, 14, 0xD06020), setPx(11, 14, 0xB04818);  // glowing log ends
-  for (int x = 5; x <= 10; x++) setPx(x, 15, lerpColor(0x601000, 0xFF5008, 0.5f + 0.5f * sinf(t * 3.1f + x * 2.7f)));
+  for (int x = 5 * S; x < 11 * S; x++)
+    for (int y = 15 * S; y < H; y++) fb[y][x] = lerpColor(0x601000, 0xFF5008, 0.5f + 0.5f * fsin(t * 3.1f + x * SK * 2.7f + (S > 1) * y));
   // A ring of stones, lit on the side facing the fire.
   static const int8_t STONES[][2] = {{1, 14}, {2, 15}, {3, 15}, {12, 15}, {13, 15}, {14, 14}};
-  for (auto &s : STONES) setPx(s[0], s[1], lerpColor(0x302C2C, 0xA06040, glow * (s[0] == 3 || s[0] == 12 ? 0.8f : 0.5f)));
+  for (auto &st : STONES) {
+    uint32_t sc = lerpColor(0x302C2C, 0xA06040, glow * (st[0] == 3 || st[0] == 12 ? 0.8f : 0.5f));
+    if (S > 1) disc(st[0] + 0.25f, st[1] + 0.25f, 0.75f, sc);  // rounded stones
+    else setPx(st[0], st[1], sc);
+  }
   // Sparks float up, wobbling and fading; now and then a log pops.
   bool pop = random(1000) < 6;
   for (auto &s : campSparks) {
@@ -390,9 +457,9 @@ void fxCampfire() {
       continue;
     }
     s.life -= dt, s.vy *= 1 - 0.5f * dt;
-    s.y += s.vy * dt, s.x += (s.vx + 0.6f * sinf(t * 4 + s.y * 1.3f)) * dt;
+    s.y += s.vy * dt, s.x += (s.vx + 0.6f * fsin(t * 4 + s.y * 1.3f)) * dt;
     float k = clamp01(s.life / 1.2f);
-    addAA(s.x, s.y, lerpColor(0x601000, s.life > 1.4f ? 0xFFE080 : 0xFF8020, k));
+    addAAU(s.x, s.y, lerpColor(0x601000, s.life > 1.4f ? 0xFFE080 : 0xFF8020, k));
   }
   gammaAll();
 }
@@ -400,25 +467,25 @@ void fxCampfire() {
 // ---- Rainy Window: drops sliding down misted glass, city lights blurred behind
 struct PaneDrop { float x, y, v, hold; };
 PaneDrop raindrops[8];
-uint8_t dew[H][W];  // little beads stuck to the glass
-float fog[H][W];    // mist on the glass: 1 = misted, 0 = wiped clear
+uint8_t dew[MAXN][MAXN];  // little beads stuck to the glass
+float fog[MAXN][MAXN];    // mist on the glass: 1 = misted, 0 = wiped clear
 void fxRainyWindow() {
   float t = tsec, dt = min(0.1f, sdt());
   // The city at night behind the glass, all out of focus: soft discs of light,
   // and every so often a car's lights gliding past.
   for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x101640, 0x201C40, y / 15.0f);
+    for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x101640, 0x201C40, cx(y) / 15.0f);
   static const uint32_t BOKEH[] = {0xFF9020, 0xFFD060, 0x40A0FF, 0xFF4060, 0xFFF0D0, 0x60FFA0};
   auto bokeh = [&](float bx, float by, float r, uint32_t c, float k) {
-    for (int y = floorf(by - r - 1); y <= ceilf(by + r + 1); y++)
-      for (int x = floorf(bx - r - 1); x <= ceilf(bx + r + 1); x++) {
-        float d = sqrtf(sqf(x - bx) + sqf(y - by)), e = clamp01((r + 0.5f - d) / 1.3f) * k;
+    for (int y = floorf(nx(by - r - 1)); y <= ceilf(nx(by + r + 1)); y++)
+      for (int x = floorf(nx(bx - r - 1)); x <= ceilf(nx(bx + r + 1)); x++) {
+        float d = sqrtf(sqf(cx(x) - bx) + sqf(cx(y) - by)), e = clamp01((r + 0.5f - d) / 1.3f) * k;
         if (e > 0) fbAdd(x, y, scale(c, 255 * e, 255 * e, 255 * e));
       }
   };
   for (int i = 0; i < 10; i++)
     bokeh(fwHash(i * 7 + 1) * 16, 1 + fwHash(i * 7 + 2) * 11, 1.4f + fwHash(i * 7 + 3) * 1.4f, BOKEH[i % 6],
-          0.45f + 0.12f * sinf(t * (0.4f + fwHash(i + 30)) + i));
+          0.45f + 0.12f * fsin(t * (0.4f + fwHash(i + 30)) + i));
   float cp = pmod(t, 11) / 4;
   if (cp < 1) {
     bool right = (int)(t / 11) % 2;
@@ -435,7 +502,7 @@ void fxRainyWindow() {
   // The mist creeps back over the cleared trails, and new beads land on it.
   for (auto &row : fog)
     for (auto &v : row) v = min(1.0f, v + dt * 0.05f);
-  if (random(100) < 10) {
+  if (random(100) < 10 * S * S) {
     int x = random(W), y = random(H);
     if (fog[y][x] > 0.4f) dew[y][x] = random(140, 255);
   }
@@ -448,24 +515,25 @@ void fxRainyWindow() {
       d.y += d.v * dt;
       if (random(100) < 2) d.hold = rnd(0.4f, 2);
       if (random(100) < 4) d.x = constrain(d.x + (random(2) ? 0.5f : -0.5f), 0.0f, 15.0f);
-      int ix = roundf(d.x);
-      for (int y = max(0, (int)oy - 1); y <= min(H - 1, (int)d.y); y++) {
+      int ix = roundf(nx(d.x));
+      for (int y = max(0, (int)nx(oy) - 1); y <= min(H - 1, (int)nx(d.y)); y++) {
         fog[y][ix] = 0;
-        if (ix > 0) fog[y][ix - 1] = min(fog[y][ix - 1], 0.5f);
-        if (dew[y][ix]) dew[y][ix] = 0, d.v += 1.5f;
+        if (ix > 0) fog[y][ix - 1] = min(fog[y][ix - 1], S > 1 ? 0.2f : 0.5f);
+        if (S > 1 && ix < W - 1) fog[y][ix + 1] = min(fog[y][ix + 1], 0.5f);
+        if (dew[y][ix]) dew[y][ix] = 0, d.v += 1.5f / S;
       }
-      if (random(100) < 6 && d.y > 2 && d.y < H + 1) dew[min(H - 1, (int)d.y - 2)][ix] = 120;  // a bead left behind
+      if (random(100) < 6 && d.y > 2 && d.y < PW + 1) dew[min(H - 1, (int)(nx(d.y) - 2 * S))][ix] = 120;  // a bead left behind
     }
     if (d.y > 18) d = {rnd(0, 15), rnd(-8, -1), 0, rnd(0, 1.5f)};
   }
   // Seen through mist the lights soften and grey; through cleared trails they're sharp.
-  static uint32_t sharp[H][W];
+  static uint32_t sharp[MAXN][MAXN];
   memcpy(sharp, fb, sizeof(sharp));
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      int r = 0, g = 0, b = 0, n = 0;
-      for (int yy = max(0, y - 1); yy <= min(H - 1, y + 1); yy++)
-        for (int xx = max(0, x - 1); xx <= min(W - 1, x + 1); xx++) {
+      int r = 0, g = 0, b = 0, n = 0, br = S;
+      for (int yy = max(0, y - br); yy <= min(H - 1, y + br); yy++)
+        for (int xx = max(0, x - br); xx <= min(W - 1, x + br); xx++) {
           uint32_t c = sharp[yy][xx];
           r += c >> 16 & 255, g += c >> 8 & 255, b += c & 255, n++;
         }
@@ -474,10 +542,17 @@ void fxRainyWindow() {
       if (dew[y][x]) fb[y][x] = lerpColor(fb[y][x], 0xB8CCE4, dew[y][x] / 255.0f * 0.5f);
     }
   for (auto &d : raindrops) {
-    int ix = roundf(d.x), iy = d.y;
-    blendPx(ix, iy, 0xE0F0FF, 0.85f);
-    blendPx(ix, iy + 1, 0x000000, 0.3f);  // the darker underside of the drop
-    blendPx(ix, iy - 1, 0xA0B8D8, 0.3f);
+    int ix = roundf(nx(d.x)), iy = nx(d.y);
+    if (S > 1) {  // a rounder drop: a bright glint over a lit body with a dark rim below
+      blendPx(ix, iy, 0xC0D8F0, 0.8f), blendPx(ix + 1, iy, 0x90A8C8, 0.55f);
+      blendPx(ix, iy - 1, 0xF0F8FF, 0.9f), blendPx(ix + 1, iy - 1, 0xC0D8F0, 0.4f);
+      blendPx(ix, iy + 1, 0x000000, 0.35f), blendPx(ix + 1, iy + 1, 0x000000, 0.25f);
+      blendPx(ix, iy - 2, 0xA0B8D8, 0.3f);
+    } else {
+      blendPx(ix, iy, 0xE0F0FF, 0.85f);
+      blendPx(ix, iy + 1, 0x000000, 0.3f);  // the darker underside of the drop
+      blendPx(ix, iy - 1, 0xA0B8D8, 0.3f);
+    }
   }
   gammaAll();
 }
@@ -490,31 +565,37 @@ void fxMoonrise() {
   float my = lerpf(11.5f, 3.5f, up), mx = 9.5f;
   float glow = up;
   skyGradient(lerpColor(0x000208, 0x020820, glow), lerpColor(0x100818, 0x182848, glow), 10);
-  for (int y = 0; y < 9; y++)
+  for (int y = 0; y < 9 * S; y++)
     for (int x = 0; x < W; x++)
-      if (fwHash(x * 53 + y * 17) > 0.9f) fbAdd(x, y, scale(0x606070, 150 + 100 * sinf(t * 1.3f + x * 3 + y), 150, 150));
+      if (fwHash(x * 53 + y * 17) > 1 - 0.1f * SK * SK) fbAdd(x, y, scale(0x606070, 150 + 100 * fsin(t * 1.3f + x * 3 + y), 150, 150));
   uint32_t moonC = lerpColor(0xFF9040, 0xF0F0D8, up);
   // The moon, with soft darker patches, and a halo.
-  for (int y = 0; y < 11; y++)
-    for (int x = 4; x < W; x++) {
-      float d = sqrtf((x - mx) * (x - mx) + (y - my) * (y - my));
-      if (d < 2.6f) {
-        uint32_t c = fwHash(x * 5 + y * 3 + 900) > 0.75f ? scale(moonC, 200, 200, 200) : moonC;
-        fb[y][x] = lerpColor(fb[y][x], c, clamp01(2.6f - d));
-      } else if (d < 5.5f) fbAdd(x, y, scale(moonC, 30 * (5.5f - d), 30 * (5.5f - d), 30 * (5.5f - d)));
+  for (int y = 0; y < 11 * S; y++)
+    for (int x = 4 * S; x < W; x++) {
+      float X = cx(x), Y = cx(y), d = sqrtf((X - mx) * (X - mx) + (Y - my) * (Y - my));
+      if (d < 2.6f + SK) {
+        // Soft grey "seas" on the moon's face (blotchy noise on a big canvas).
+        bool sea = S > 1 ? vnoise((X - mx) * 1.6f + 3, (Y - my) * 1.6f + 5) > 0.6f : fwHash(x * 5 + y * 3 + 900) > 0.75f;
+        uint32_t c = sea ? scale(moonC, 200, 200, 200) : moonC;
+        fb[y][x] = lerpColor(fb[y][x], c, clamp01((2.6f - d) * S));
+      }
+      if (d >= 2.6f && d < 5.5f) fbAdd(x, y, scale(moonC, 30 * (5.5f - d), 30 * (5.5f - d), 30 * (5.5f - d)));
     }
   // Hills on the far shore hide the moon until it rises.
   for (int x = 0; x < W; x++) {
-    int top = 9 + (x < 6 ? (x < 3 ? -1 : 0) : 1) - (x > 12);
-    for (int y = top; y <= 10; y++) fb[y][x] = 0x020406;
+    float X = cx(x);
+    float top = S > 1 ? 9.2f - 1.0f * expf(-sqf((X - 1.5f) / 2.2f)) + 0.9f * clamp01((X - 5) / 2) * clamp01((12.5f - X) / 1.5f) + 0.2f * fsin(X * 1.7f)
+                      : 9 + (x < 6 ? (x < 3 ? -1 : 0) : 1) - (x > 12);
+    for (int y = 0; y < 11 * S; y++) blendPx(x, y, 0x020406, covAt(y, top));
   }
   // Water, and the moon's shimmering path across it.
-  for (int y = 11; y < H; y++)
+  for (int y = 11 * S; y < H; y++)
     for (int x = 0; x < W; x++) {
-      fb[y][x] = lerpColor(0x02060E, 0x061020, (y - 11) / 4.0f);
-      float wob = 0.6f * sinf(t * 2 + y * 2.3f) + 0.4f * sinf(t * 3.3f + y * 1.1f + x);
-      float w = 0.8f + (y - 11) * 0.45f;
-      float k = clamp01(w - fabsf(x - mx - wob)) * (0.4f + 0.6f * (sinf(t * 4 + x * 2 + y * 3) > 0)) * up;
+      float X = cx(x), Y = cx(y);
+      fb[y][x] = lerpColor(0x02060E, 0x061020, (Y - 11) / 4.0f);
+      float wob = 0.6f * fsin(t * 2 + Y * 2.3f) + 0.4f * fsin(t * 3.3f + Y * 1.1f + X);
+      float w = 0.8f + (Y - 11) * 0.45f;
+      float k = clamp01((w - fabsf(X - mx - wob)) * S) * (0.4f + 0.6f * (fsin(t * 4 + X * 2 + Y * 3) > 0)) * up;
       fb[y][x] = lerpColor(fb[y][x], moonC, k * 0.8f);
     }
   gammaAll();
@@ -526,12 +607,13 @@ void fxJellyfish() {
   // Deep water, faint light shafts from far above, and drifting specks.
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float ray = powf(clamp01(0.5f + 0.6f * sinf(x * 0.6f + y * 0.3f + t * 0.25f) * sinf(x * 0.27f - t * 0.17f)), 3) * clamp01(1 - y / 14.0f);
-      fb[y][x] = lerpColor(lerpColor(0x0C2A5A, 0x04102A, y / 15.0f), 0x285A90, ray * 0.6f);
+      float X = cx(x), Y = cx(y);
+      float ray = powf(clamp01(0.5f + 0.6f * fsin(X * 0.6f + Y * 0.3f + t * 0.25f) * fsin(X * 0.27f - t * 0.17f)), 3) * clamp01(1 - Y / 14.0f);
+      fb[y][x] = lerpColor(lerpColor(0x0C2A5A, 0x04102A, Y / 15.0f), 0x285A90, ray * 0.6f);
     }
   for (int i = 0; i < 12; i++) {
-    float sx = pmod(fwHash(i) * 16 + t * 0.15f + sinf(t * 0.3f + i), 16), sy = pmod(fwHash(i + 50) * 16 + t * 0.25f, 16);
-    addAA(sx, sy, 0x405868);
+    float sx = pmod(fwHash(i) * 16 + t * 0.15f + fsin(t * 0.3f + i), 16), sy = pmod(fwHash(i + 50) * 16 + t * 0.25f, 16);
+    addAAU(sx, sy, 0x405868);
   }
   static const uint32_t JC[3] = {0xFF60C8, 0x50D8FF, 0xB878FF};
   static const float SIZE[3] = {1.0f, 0.72f, 0.88f}, XS[3] = {4.5f, 12, 9.5f};
@@ -542,39 +624,42 @@ void fxJellyfish() {
     float squeeze = ph < 0.3f ? smooth01(ph / 0.3f) : 1 - smooth01((ph - 0.3f) / 0.7f);
     float prog = floorf(u) + smooth01(ph / 0.55f);
     float y = 23 - pmod(prog * 1.4f * sc + j * 11, 34);
-    float x = XS[j] + 1.5f * sinf(t * 0.13f + j * 2.4f);
+    float x = XS[j] + 1.5f * fsin(t * 0.13f + j * 2.4f);
     float a = (2.7f - 0.75f * squeeze) * sc, b = (2.2f + 0.7f * squeeze) * sc;
     uint32_t c = JC[j];
     // Tentacles stream out behind, bunching on the squeeze; the middle arms are frillier.
     for (int k = 0; k < 5; k++) {
       bool oral = k == 2;
       float tx0 = x + (k - 2) * a * 0.38f;
-      int len = oral ? 5 : 8;
-      for (int s = 1; s <= len; s++) {
+      int len = (oral ? 5 : 8) * S;
+      for (int s0 = 1; s0 <= len; s0++) {
+        float s = s0 * SK;  // tentacle segments: twice as many, half as long, on a big canvas
         float yy = y + 0.2f + s * (0.7f + 0.3f * (1 - squeeze)) * sc;
-        float xx = tx0 + sinf(t * 1.6f - s * 0.7f + k * 1.3f) * 0.22f * s * sc + (k - 2) * s * 0.04f;
-        float g = (oral ? 255 : 200) * (1 - s / (len + 1.0f)) * sc;
-        blendPx(roundf(xx), roundf(yy), c, g / 255);
-        if (oral) blendPx(roundf(xx + 0.7f * sinf(t * 3 + s)), roundf(yy), c, g / 510);
+        float xx = tx0 + fsin(t * 1.6f - s * 0.7f + k * 1.3f) * 0.22f * s * sc + (k - 2) * s * 0.04f;
+        float g = (oral ? 255 : 200) * (1 - s0 / (len + 1.0f)) * sc;
+        blendPx(roundf(nx(xx)), roundf(nx(yy)), c, g / 255);
+        if (oral) blendPx(roundf(nx(xx + 0.7f * fsin(t * 3 + s))), roundf(nx(yy)), c, g / 510);
       }
     }
     // The bell: see-through, with a glowing rim, a bright frilled edge and a lit crown.
     softGlow(x, y - b * 0.5f, a + 2.2f, c, 0.25f * sc);
-    for (int yy = floorf(y - b - 1); yy <= ceilf(y + 1); yy++)
-      for (int xx = floorf(x - a - 1); xx <= ceilf(x + a + 1); xx++) {
-        float dx = (xx - x) / a, dy = (yy - y) / b;
+    for (int yy = floorf(nx(y - b - 1)); yy <= ceilf(nx(y + 1)); yy++)
+      for (int xx = floorf(nx(x - a - 1)); xx <= ceilf(nx(x + a + 1)); xx++) {
+        float dx = (cx(xx) - x) / a, dy = (cx(yy) - y) / b;
         if (dy > 0.3f) continue;
         float r = sqrtf(dx * dx + dy * dy), edge = (1 - r) * min(a, b);
-        float cov = clamp01(edge + 0.5f) * clamp01((0.3f - dy) * b * 2);
+        float cov = clamp01(edge * S + 0.5f) * clamp01((0.3f - dy) * b * 2 * S);
         if (cov <= 0) continue;
-        float rim = clamp01(1 - fabsf(edge - 0.25f) * 1.3f);
+        float rim = clamp01(1 - fabsf(edge - 0.25f) * 1.3f * S);
         bool margin = dy > -0.05f;
         float g = 0.18f + 0.75f * rim + 0.3f * clamp01(-dy - 0.6f);
+        if (S > 1) g += 0.25f * powf(fabsf(fsin(atan2f(dy, dx) * 6)), 6) * clamp01(1 - r);  // ribs down the bell
         if (margin) g = ((xx + (int)(t * 4)) % 2) ? 1 : 0.7f;  // the frilled edge shimmers
         uint32_t col = lerpColor(c, 0xFFFFFF, rim * 0.3f + (margin ? 0.3f : 0));
         blendPx(xx, yy, col, cov * min(1.0f, g) * (0.55f + 0.45f * sc));
       }
-    blendPx(roundf(x - 0.5f), roundf(y - b * 0.45f), lerpColor(c, 0xFFFFFF, 0.5f), 0.6f);  // the glowing heart
+    if (S > 1) softGlow(x - 0.5f, y - b * 0.45f, 1.1f, lerpColor(c, 0xFFFFFF, 0.5f), 1.2f);  // the glowing heart
+    else blendPx(roundf(x - 0.5f), roundf(y - b * 0.45f), lerpColor(c, 0xFFFFFF, 0.5f), 0.6f);
   }
   gammaAll();
 }
@@ -586,7 +671,7 @@ void fxJellyfish() {
 // ---- Ink in Water: drops of colour plume down, curl and drift apart -------
 struct InkBit { float x, y, vx, vy, age; uint8_t c; };
 InkBit inkBits[72];
-float inkD[H][W][3];  // how much of each colour is in the water at each pixel
+float inkD[MAXN][MAXN][3];  // how much of each colour is in the water at each pixel
 void fxInk() {
   float t = tsec, dt = min(0.08f, sdt());
   static const uint32_t INK[] = {0x3050FF, 0xFF2878, 0x10D0A8, 0xFF7010, 0xA040FF, 0xFFD020};
@@ -605,12 +690,12 @@ void fxInk() {
     uint8_t col = drops++ % 6;
     for (int i = 0; i < 24; i++) {
       float a = rnd(0, 6.28f), s = rnd(0, 1);
-      inkBits[nextBit] = {cx + cosf(a) * 0.5f * s, rnd(-2.5f, -0.5f), cosf(a) * s * 1.2f, rnd(3.5f, 6.5f), 0, col};
+      inkBits[nextBit] = {cx + fcos(a) * 0.5f * s, rnd(-2.5f, -0.5f), fcos(a) * s * 1.2f, rnd(3.5f, 6.5f), 0, col};
       nextBit = (nextBit + 1) % 72;
     }
   }
   // The ink is carried by slow swirling currents and sinks gently.
-  auto psi = [&](float x, float y) { return sinf(x * 0.55f + t * 0.21f) * cosf(y * 0.45f - t * 0.17f) + 0.6f * sinf((x - y) * 0.38f + t * 0.3f); };
+  auto psi = [&](float x, float y) { return fsin(x * 0.55f + t * 0.21f) * fcos(y * 0.45f - t * 0.17f) + 0.6f * fsin((x - y) * 0.38f + t * 0.3f); };
   for (auto &b : inkBits) {
     if (b.age > 18) continue;
     const float e = 0.3f;
@@ -620,8 +705,9 @@ void fxInk() {
     b.x += b.vx * dt, b.y += b.vy * dt, b.age += dt;
     if (b.y > 17 || b.x < -2 || b.x > 17) b.age = 99;
     // Each bit leaves colour where it passes.
-    int x0 = floorf(b.x), y0 = floorf(b.y);
-    float fx2 = b.x - x0, fy2 = b.y - y0, amt = 0.3f * dt * clamp01((18 - b.age) / 4);
+    float bx = nx(b.x), by = nx(b.y);
+    int x0 = floorf(bx), y0 = floorf(by);
+    float fx2 = bx - x0, fy2 = by - y0, amt = 0.3f * dt * clamp01((18 - b.age) / 4) * (S > 1 ? 0.7f : 1);
     uint32_t c = INK[b.c];
     for (int i = 0; i < 4; i++) {
       int xx = x0 + (i & 1), yy = y0 + (i >> 1);
@@ -631,18 +717,21 @@ void fxInk() {
     }
   }
   // It spreads softly into the water around it, and slowly thins away.
-  static float tmp[H][W][3];
-  float keep = 1 - 0.14f * dt, mix = min(0.5f, 0.7f * dt);
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++)
-      for (int ch = 0; ch < 3; ch++) {
-        float avg = (inkD[y][max(0, x - 1)][ch] + inkD[y][min(W - 1, x + 1)][ch] + inkD[max(0, y - 1)][x][ch] + inkD[min(H - 1, y + 1)][x][ch]) / 4;
-        tmp[y][x][ch] = (inkD[y][x][ch] * (1 - mix) + avg * mix) * keep;
-      }
-  memcpy(inkD, tmp, sizeof(inkD));
+  static float tmp[MAXN][MAXN][3];
+  // (On a bigger canvas it spreads in two passes, to cover the same ground.)
+  float keep = 1 - 0.14f * dt / S, mix = min(0.5f, 0.7f * dt * S);
+  for (int pass = 0; pass < S; pass++) {
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++)
+        for (int ch = 0; ch < 3; ch++) {
+          float avg = (inkD[y][max(0, x - 1)][ch] + inkD[y][min(W - 1, x + 1)][ch] + inkD[max(0, y - 1)][x][ch] + inkD[min(H - 1, y + 1)][x][ch]) / 4;
+          tmp[y][x][ch] = (inkD[y][x][ch] * (1 - mix) + avg * mix) * keep;
+        }
+    memcpy(inkD, tmp, sizeof(inkD));
+  }
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      uint32_t water = lerpColor(0x0C2034, 0x061020, y / 15.0f);
+      uint32_t water = lerpColor(0x0C2034, 0x061020, cx(y) / 15.0f);
       float r = 1 - expf(-inkD[y][x][0] * 1.4f), g = 1 - expf(-inkD[y][x][1] * 1.4f), b = 1 - expf(-inkD[y][x][2] * 1.4f);
       fb[y][x] = rgb(max((float)(water >> 16 & 255), r * 255), max((float)(water >> 8 & 255), g * 255), max((float)(water & 255), b * 255));
     }
@@ -655,44 +744,49 @@ void fxTidePool() {
   // Sandy shallows deepening to blue-green, seen through the water.
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float depth = clamp01((x * 0.5f + y * 0.8f) / 17 + (vnoise(x * 0.35f, y * 0.35f) - 0.5f) * 0.6f);
+      float X = cx(x), Y = cx(y);
+      float depth = clamp01((X * 0.5f + Y * 0.8f) / 17 + (vnoise(X * 0.35f, Y * 0.35f) - 0.5f) * 0.6f);
       uint32_t sand = lerpColor(0xE8C890, 0xC8A870, fwHash(x * 13 + y * 7 + 500));
       fb[y][x] = lerpColor(sand, 0x1A7888, 0.12f + depth * 0.7f);
     }
   // Rocks, shaded and patched with green weed, casting a little shadow.
   static const float ROCK[2][3] = {{2.2f, 12.8f, 2.8f}, {13.8f, 2, 2}};
   for (auto &r : ROCK)
-    for (int y = floorf(r[1] - r[2] - 1); y <= ceilf(r[1] + r[2] + 2); y++)
-      for (int x = floorf(r[0] - r[2] - 1); x <= ceilf(r[0] + r[2] + 2); x++) {
-        float dx = x - r[0], dy = y - r[1], rr = r[2] * (0.85f + 0.3f * vnoise(x * 0.9f + r[0], y * 0.9f));
+    for (int y = floorf(nx(r[1] - r[2] - 1)); y <= ceilf(nx(r[1] + r[2] + 2)); y++)
+      for (int x = floorf(nx(r[0] - r[2] - 1)); x <= ceilf(nx(r[0] + r[2] + 2)); x++) {
+        float X = cx(x), Y = cx(y);
+        float dx = X - r[0], dy = Y - r[1], rr = r[2] * (0.85f + 0.3f * vnoise(X * 0.9f + r[0], Y * 0.9f));
         float d = sqrtf(dx * dx + dy * dy);
-        blendPx(x, y, 0x0A3038, clamp01(rr - sqrtf(sqf(dx - 1) + sqf(dy - 1)) + 0.5f) * 0.5f);
-        float a = clamp01(rr - d + 0.5f);
+        blendPx(x, y, 0x0A3038, clamp01((rr - sqrtf(sqf(dx - 1) + sqf(dy - 1))) * S + 0.5f) * 0.5f);
+        float a = clamp01((rr - d) * S + 0.5f);
         if (a <= 0) continue;
         uint32_t c = lerpColor(0x8A8070, 0x3A3630, clamp01(0.5f + (dx + dy) / (2 * r[2])));
-        if (vnoise(x * 1.3f, y * 1.3f + 40) > 0.62f) c = lerpColor(c, 0x3A8A30, 0.7f);
+        if (S > 1) c = scale(c, 225 + 30 * vnoise(X * 3, Y * 3), 225 + 30 * vnoise(X * 3, Y * 3), 225 + 30 * vnoise(X * 3, Y * 3));  // rough stone
+        if (vnoise(X * 1.3f, Y * 1.3f + 40) > 0.62f) c = lerpColor(c, 0x3A8A30, 0.7f);
         blendPx(x, y, c, a);
       }
   // Seaweed swaying from the big rock.
   for (int k = 0; k < 2; k++)
-    for (int s = 0; s < 6; s++) {
-      float xx = 3.5f + k * 1.5f + s * 0.25f + sinf(t * 1.2f - s * 0.6f + k) * 0.3f * s, yy = 10.5f - k * 0.5f - s;
-      blendPx(roundf(xx), roundf(yy), lerpColor(0x2A8030, 0x80D050, s / 6.0f), 0.85f);
+    for (int s0 = 0; s0 < 6 * S; s0++) {
+      float s = s0 * SK, xx = 3.5f + k * 1.5f + s * 0.25f + fsin(t * 1.2f - s * 0.6f + k) * 0.3f * s, yy = 10.5f - k * 0.5f - s;
+      blendPx(roundf(nx(xx)), roundf(nx(yy)), lerpColor(0x2A8030, 0x80D050, s / 6.0f), 0.85f);
     }
   // A pink anemone, its tentacles waving.
   for (int i = 0; i < 7; i++) {
-    float a = i * 0.9f + 0.3f * sinf(t * 1.5f + i), l = 1.5f + 0.4f * sinf(t * 2 + i * 1.7f);
-    addAA(12.5f + cosf(a) * l, 12.5f + sinf(a) * l, 0x803050);
+    float a = i * 0.9f + 0.3f * fsin(t * 1.5f + i), l = 1.5f + 0.4f * fsin(t * 2 + i * 1.7f);
+    addAAU(12.5f + fcos(a) * l, 12.5f + fsin(a) * l, 0x803050);
+    if (S > 1) addAAU(12.5f + fcos(a) * l * 0.6f, 12.5f + fsin(a) * l * 0.6f, 0x803050);  // fuller tentacles
   }
   disc(12.5f, 12.5f, 0.9f, 0xFF6A98);
-  setPx(12, 12, 0xFFA0C0);
+  if (S > 1) softGlow(12.2f, 12.2f, 0.8f, 0x603040, 2);
+  else setPx(12, 12, 0xFFA0C0);
   // A five-armed starfish, turning very slowly, with a speckled back.
   float rot = t * 0.03f;
-  for (int y = 2; y <= 12; y++)
-    for (int x = 4; x <= 13; x++) {
-      float dx = x - 8.5f, dy = y - 7, d = sqrtf(dx * dx + dy * dy), th = atan2f(dy, dx) - rot;
-      float arm = 0.9f + 2.5f * powf(fabsf(cosf(2.5f * th)), 2.5f);
-      float a = clamp01(arm - d + 0.5f);
+  for (int y = 2 * S; y < 13 * S; y++)
+    for (int x = 4 * S; x < 14 * S; x++) {
+      float dx = cx(x) - 8.5f, dy = cx(y) - 7, d = sqrtf(dx * dx + dy * dy), th = atan2f(dy, dx) - rot;
+      float arm = 0.9f + 2.5f * powf(fabsf(fcos(2.5f * th)), 2.5f);
+      float a = clamp01((arm - d) * S + 0.5f);
       if (a <= 0) continue;
       uint32_t c = d < 1 ? 0xFF8040 : fwHash(x * 31 + y * 17 + 520) > 0.7f ? 0xFFB070 : 0xF05A20;
       blendPx(x, y, c, a);
@@ -700,7 +794,8 @@ void fxTidePool() {
   // Sunlight rippling through the surface onto everything below.
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float n1 = vnoise(x * 0.22f + t * 0.25f, y * 0.22f + t * 0.08f), n2 = vnoise(x * 0.22f - t * 0.18f + 7, y * 0.22f + t * 0.2f + 3);
+      float X = cx(x), Y = cx(y);
+      float n1 = vnoise(X * 0.22f + t * 0.25f, Y * 0.22f + t * 0.08f), n2 = vnoise(X * 0.22f - t * 0.18f + 7, Y * 0.22f + t * 0.2f + 3);
       float c = powf(clamp01(1 - fabsf(n1 - n2) * 5), 2);
       fb[y][x] = scale(fb[y][x], 215 + 40 * c, 215 + 40 * c, 215 + 40 * c);
       fbAdd(x, y, scale(0xA0FFF0, 150 * c, 150 * c, 150 * c));
@@ -710,11 +805,11 @@ void fxTidePool() {
   if (cyc < 4.5f) {
     bool right = (int)(t / 11) % 2;
     float q = cyc * 2, prog = (floorf(q) + smooth01(clamp01((q - floorf(q)) * 2.5f))) / 9;
-    float fx = right ? lerpf(-2, 18, prog) : lerpf(18, -2, prog), fy = 4 + fwHash((int)(t / 11) + 530) * 6 + sinf(prog * 9);
+    float fx = right ? lerpf(-2, 18, prog) : lerpf(18, -2, prog), fy = 4 + fwHash((int)(t / 11) + 530) * 6 + fsin(prog * 9);
     int dir = right ? -1 : 1;
-    blendPx(roundf(fx + 1), roundf(fy + 2), 0x0A3038, 0.5f), blendPx(roundf(fx + 1 + dir), roundf(fy + 2), 0x0A3038, 0.4f);
-    blendPx(roundf(fx), roundf(fy), 0xD8E8E8, 0.95f), blendPx(roundf(fx + dir), roundf(fy), 0x90A8B0, 0.9f);
-    blendPx(roundf(fx + 2 * dir), roundf(fy), 0x607880, 0.6f);
+    blendPxU(roundf(fx + 1), roundf(fy + 2), 0x0A3038, 0.5f), blendPxU(roundf(fx + 1 + dir), roundf(fy + 2), 0x0A3038, 0.4f);
+    blendPxU(roundf(fx), roundf(fy), 0xD8E8E8, 0.95f), blendPxU(roundf(fx + dir), roundf(fy), 0x90A8B0, 0.9f);
+    blendPxU(roundf(fx + 2 * dir), roundf(fy), 0x607880, 0.6f);
   }
   gammaAll();
 }
@@ -724,12 +819,12 @@ void fxKaleido() {
   float t = tsec * 0.35f;
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float dx = x - 7.5f, dy = y - 7.5f, r = sqrtf(dx * dx + dy * dy);
+      float dx = cx(x) - 7.5f, dy = cx(y) - 7.5f, r = sqrtf(dx * dx + dy * dy);
       float a = atan2f(dy, dx) + t * 0.3f;
       a = pmod(a, PI / 4);
       if (a > PI / 8) a = PI / 4 - a;  // mirror inside each wedge
-      float u = r * cosf(a), v = r * sinf(a);
-      float s = sinf(u * 0.7f - t * 1.3f) + sinf(v * 1.3f + t) + sinf((u + v) * 0.5f + t * 0.7f);
+      float u = r * fcos(a), v = r * fsin(a);
+      float s = fsin(u * 0.7f - t * 1.3f) + fsin(v * 1.3f + t) + fsin((u + v) * 0.5f + t * 0.7f);
       float hue = t * 2500 + s * 5500 + r * 900;
       uint8_t val = 90 + 140 * clamp01(0.5f + s * 0.3f);
       fb[y][x] = hsv(hueOf(hue), 165, val);
@@ -742,17 +837,17 @@ void fxGalaxy() {
   float t = tsec * 0.12f;
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float dx = (x - 7.5f) * 1.0f, dy = (y - 7.5f) * 1.35f;  // tilted disc
+      float dx = (cx(x) - 7.5f) * 1.0f, dy = (cx(y) - 7.5f) * 1.35f;  // tilted disc
       float r = sqrtf(dx * dx + dy * dy) + 0.01f, a = atan2f(dy, dx);
-      float arm = powf(0.5f + 0.5f * cosf(2 * (a - logf(r + 1) * 2.4f + t)), 3);
+      float arm = powf(0.5f + 0.5f * fcos(2 * (a - logf(r + 1) * 2.4f + t)), 3);
       float fall = expf(-r / 4.5f);
       float core = expf(-r * r / 3);
       uint32_t c = lerpColor(0x000006, lerpColor(0x2030A0, 0xB060E0, clamp01(r / 8)), clamp01(arm * fall * 1.5f));
       if (arm > 0.6f && fwHash(x * 7 + y * 31) > 0.8f) c = lerpColor(c, 0xFF80B0, 0.5f * fall * 2);
       c = lerpColor(c, 0xFFF0D0, core);
       fb[y][x] = c;
-      if (fwHash(x * 91 + y * 13 + 7) > 0.96f) {  // background stars twinkle
-        uint8_t g = 60 + 50 * sinf(tsec * 1.5f + x * 3 + y);
+      if (fwHash(x * 91 + y * 13 + 7) > 1 - 0.04f * SK) {  // background stars twinkle
+        uint8_t g = 60 + 50 * fsin(tsec * 1.5f + x * 3 + y);
         fbAdd(x, y, rgb(g, g, g));
       }
     }
@@ -788,30 +883,31 @@ void fxSandGarden() {
   // Height of the raked sand (1 ridge, -1 groove).
   auto height = [&](float x, float y) {
     float dx = x - ST[0][0], dy = y - ST[0][1];
-    if (kind == 2) return sinf(sqrtf(dx * dx + dy * dy) * 2 * PI / PER - atan2f(dy, dx));
+    if (kind == 2) return fsin(sqrtf(dx * dx + dy * dy) * 2 * PI / PER - atan2f(dy, dx));
     float d;
     int z = zoneOf(x, y, d);
-    if (z >= 0) return sinf((d - ST[z][2]) * 2 * PI / PER - PI / 2);
-    return sinf((kind == 1 ? y + 1.1f * sinf(x * 0.5f) : y) * 2 * PI / PER);
+    if (z >= 0) return fsin((d - ST[z][2]) * 2 * PI / PER - PI / 2);
+    return fsin((kind == 1 ? y + 1.1f * fsin(x * 0.5f) : y) * 2 * PI / PER);
   };
   // Rings are raked first, sweeping round each stone; then the lines, pass by
   // pass, back and forth. The spiral is raked from the stone outwards.
   float ringDraw = clamp01(draw / 0.3f), lineDraw = clamp01((draw - 0.3f) / 0.7f) * 6;
-  auto raked = [&](int x, int y) {
+  auto raked = [&](float x, float y) {
     if (y <= wipe) return false;
     float dx = x - ST[0][0], dy = y - ST[0][1];
     if (kind == 2) return (sqrtf(dx * dx + dy * dy) + (atan2f(dy, dx) + PI) / (2 * PI) * PER) / 14 < draw;
     float d;
     int z = zoneOf(x, y, d);
     if (z >= 0) return (atan2f(y - ST[z][1], x - ST[z][0]) + PI) / (2 * PI) < ringDraw * 2 - z;
-    int band = y / 3, cur = lineDraw;
+    int band = (int)(y + 0.5f) / 3, cur = lineDraw;
     float f = lineDraw - cur;
     return band < cur || (band == cur && (cur % 2 ? x > 16 - f * 17 : x < f * 17));
   };
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      bool r = raked(x, y);
-      float h = r ? height(x, y) : 0, h2 = r ? height(x - 0.6f, y - 0.6f) : 0;
+      float X = cx(x), Y = cx(y);
+      bool r = raked(X, Y);
+      float h = r ? height(X, Y) : 0, h2 = r ? height(X - 0.6f, Y - 0.6f) : 0;
       float lit = (h - h2) * 0.55f;  // slopes facing the light (top left) are brighter
       uint32_t c = lerpColor(0xC4A874, 0xB49866, fwHash(x * 7 + y * 13 + 800));
       c = lit > 0 ? lerpColor(c, 0xF0DCB0, lit) : lerpColor(c, 0x6A5236, -lit);
@@ -822,19 +918,19 @@ void fxSandGarden() {
   float lp = clamp01((p - 0.3f) / 0.12f);
   float lx = 2 + fwHash(n + 810) * 12, ly = 2 + fwHash(n + 811) * 11;
   if (p > 0.3f && ly > wipe) {
-    float xx = lx + (1 - lp) * 3 * sinf(lp * 9), yy = lerpf(-1, ly, lp);
-    blendPx(roundf(xx), roundf(yy), 0xC03810, 0.9f), blendPx(roundf(xx) + 1, roundf(yy), 0xE07020, 0.7f);
+    float xx = lx + (1 - lp) * 3 * fsin(lp * 9), yy = lerpf(-1, ly, lp);
+    blendPxU(roundf(xx), roundf(yy), 0xC03810, 0.9f), blendPxU(roundf(xx) + 1, roundf(yy), 0xE07020, 0.7f);
   }
   // The stones, lit from the top left, casting shadows; moss on the big one.
   for (int i = 0; i < 2; i++)
-    for (int y = floorf(ST[i][1] - 3); y <= ceilf(ST[i][1] + 3); y++)
-      for (int x = floorf(ST[i][0] - 3); x <= ceilf(ST[i][0] + 3); x++) {
-        float R = ST[i][2], dx = x - ST[i][0], dy = y - ST[i][1], d = sqrtf(dx * dx + dy * dy);
-        blendPx(x, y, 0x4A3A22, clamp01(R - sqrtf(sqf(dx - 0.9f) + sqf(dy - 1)) + 0.5f) * 0.55f);
-        float a = clamp01(R - d + 0.5f);
+    for (int y = floorf(nx(ST[i][1] - 3)); y <= ceilf(nx(ST[i][1] + 3)); y++)
+      for (int x = floorf(nx(ST[i][0] - 3)); x <= ceilf(nx(ST[i][0] + 3)); x++) {
+        float R = ST[i][2], dx = cx(x) - ST[i][0], dy = cx(y) - ST[i][1], d = sqrtf(dx * dx + dy * dy);
+        blendPx(x, y, 0x4A3A22, clamp01((R - sqrtf(sqf(dx - 0.9f) + sqf(dy - 1))) * S + 0.5f) * 0.55f);
+        float a = clamp01((R - d) * S + 0.5f);
         if (a <= 0) continue;
         uint32_t c = lerpColor(0xA0A0A8, 0x34343C, clamp01(0.5f + (dx + dy) / (2.4f * R)));
-        c = lerpColor(c, 0x2A2A30, vnoise(x * 1.5f + i * 9, y * 1.5f) * 0.35f);
+        c = lerpColor(c, 0x2A2A30, vnoise(cx(x) * 1.5f + i * 9, cx(y) * 1.5f) * 0.35f);
         if (i == 0 && dy < -0.6f && fwHash(x * 5 + y + 830) > 0.45f) c = lerpColor(c, 0x4A7A30, 0.7f);
         blendPx(x, y, c, a);
       }
@@ -843,23 +939,27 @@ void fxSandGarden() {
     float rx, ry, ax, ay, bx = -0.45f, by = -0.9f;  // head position, head direction, handle direction
     if (kind == 2) {
       float f = pmod(draw * 14 / PER, 1), a = f * 2 * PI - PI, rr = draw * 14 - f * PER;
-      rx = ST[0][0] + rr * cosf(a), ry = ST[0][1] + rr * sinf(a), ax = cosf(a), ay = sinf(a);
+      rx = ST[0][0] + rr * fcos(a), ry = ST[0][1] + rr * fsin(a), ax = fcos(a), ay = fsin(a);
     } else if (ringDraw < 1) {
       int z = ringDraw < 0.5f ? 0 : 1;
       float a = (ringDraw * 2 - z) * 2 * PI - PI, rr = ST[z][2] + ZONE[z] * 0.5f;
-      rx = ST[z][0] + rr * cosf(a), ry = ST[z][1] + rr * sinf(a), ax = cosf(a), ay = sinf(a);
+      rx = ST[z][0] + rr * fcos(a), ry = ST[z][1] + rr * fsin(a), ax = fcos(a), ay = fsin(a);
     } else {
       int cur = min(5, (int)lineDraw);
       float f = lineDraw - (int)lineDraw, mx = cur % 2 ? -1 : 1;
       rx = cur % 2 ? 16 - f * 17 : f * 17, ry = cur * 3 + 1, ax = 0, ay = 1, bx = -mx * 0.6f, by = -0.8f;
     }
-    for (int k = -1; k <= 1; k++) blendPx(roundf(rx + ax * k), roundf(ry + ay * k), 0x5A3818, 0.9f);
-    for (int s = 1; s < 7; s++) blendPx(roundf(rx + bx * s), roundf(ry + by * s), 0x8A6030, 0.8f);
+    for (float k = -1.25f; k <= 1.25f; k += SK) blendPx(roundf(nx(rx + ax * k)), roundf(nx(ry + ay * k)), 0x5A3818, 0.9f);
+    if (S > 1)  // the rake's tines, combing the sand
+      for (float k = -1; k <= 1; k += 0.5f) blendPx(roundf(nx(rx + ax * k - bx * 0.6f)), roundf(nx(ry + ay * k - by * 0.6f)), 0x3A2410, 0.7f);
+    for (float s = 1; s < 7; s += SK) blendPx(roundf(nx(rx + bx * s)), roundf(nx(ry + by * s)), 0x8A6030, 0.8f);
   }
   // The smoothing board, drawn across the sand.
   if (wipe > -1 && wipe < 16) {
-    for (int x = 0; x < W; x++) blendPx(x, roundf(wipe), 0x6A4420, 0.85f);
-    for (int s = 1; s < 5; s++) blendPx(7 + s / 2, roundf(wipe) - s, 0x8A6030, 0.8f);
+    int wy = roundf(nx(wipe));
+    for (int x = 0; x < W; x++)
+      for (int j = 0; j < S; j++) blendPx(x, wy - j, j ? 0x8A5A2C : 0x6A4420, 0.85f);
+    for (float s = 1; s < 5; s += SK) blendPx(roundf(nx(7 + s / 2)), roundf(nx(roundf(wipe) - s)), 0x8A6030, 0.8f);
   }
   gammaAll();
 }
@@ -873,25 +973,25 @@ void fxHourglass() {
   // Inner half-width of the glass at a row: two round bulbs and a narrow neck.
   auto halfW = [](float y) {
     float d = fabsf(y - 7.5f);
-    return d < 0.6f ? 0.5f : 0.5f + 4.0f * sinf(clamp01((d - 0.6f) / 6.2f) * PI * 0.62f);
+    return d < 0.6f ? 0.5f : 0.5f + 4.0f * fsin(clamp01((d - 0.6f) / 6.2f) * PI * 0.62f);
   };
   auto bg = [](int x, int y) {  // a warm, dim glow behind
-    float k = clamp01(1 - sqrtf(sqf(x - 7.5f) + sqf(y - 7.5f)) / 11);
+    float k = clamp01(1 - sqrtf(sqf(cx(x) - 7.5f) + sqf(cx(y) - 7.5f)) / 11);
     return lerpColor(0x0A0604, 0x3A2412, k * k);
   };
   // How many pixels of sand each row holds, worked out once.
-  static float area[H];
+  static float area[MAXN];
   static bool ready = false;
   if (!ready) {
-    for (int y = 0; y < H; y++) {
+    for (int y = 0; y < PW; y++) {  // in 16ths, whatever the canvas
       area[y] = 0;
-      for (int x = 0; x < W; x++) area[y] += clamp01(halfW(y) - fabsf(x - 7.5f) + 0.5f);
+      for (int x = 0; x < PW; x++) area[y] += clamp01(halfW(y) - fabsf(x - 7.5f) + 0.5f);
     }
     ready = true;
   }
   float total = area[3] * 0.4f + area[4] + area[5] + area[6] + area[7];
   // Fill the top bulb from the neck upwards, and the bottom from the base up.
-  float topAmt[H] = {0}, botAmt[H] = {0}, v = total * (1 - fill);
+  float topAmt[MAXN] = {0}, botAmt[MAXN] = {0}, v = total * (1 - fill);
   for (int y = 7; y >= 1 && v > 0; y--) topAmt[y] = min(1.0f, v / area[y]), v -= area[y];
   v = total * fill;
   for (int y = 14; y >= 8 && v > 0; y--) botAmt[y] = min(1.0f, v / area[y]), v -= area[y];
@@ -901,54 +1001,62 @@ void fxHourglass() {
 
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) fb[y][x] = bg(x, y);
-  for (int y = 1; y < 15; y++) {
-    float w = halfW(y);
-    for (int x = 0; x < W; x++) {
-      float ax = fabsf(x - 7.5f), inside = clamp01(w - ax + 0.5f);
+  for (int py = S; py < 15 * S; py++) {
+    int y = py * SK;  // the row in 16ths, for the sand amounts
+    float w = halfW(S > 1 ? cx(py) : y);
+    for (int px = 0; px < W; px++) {
+      float ax = fabsf(cx(px) - 7.5f), inside = clamp01((w - ax) * S + 0.5f);
       // The glass: a faint tint inside, and the walls catching the light.
-      blendPx(x, y, 0x34505E, inside * 0.5f);
-      float wall = clamp01(1.2f - fabsf(ax - w - 0.6f) * 1.3f);
-      blendPx(x, y, 0xA8D4EC, wall * 0.9f);
+      blendPx(px, py, 0x34505E, inside * 0.5f);
+      float wall = clamp01(1.2f - fabsf(ax - w - 0.6f) * 1.3f * S);
+      blendPx(px, py, 0xA8D4EC, wall * 0.9f);
       if (inside <= 0) continue;
       // Sand: the top drains from the middle into a funnel; the bottom heaps up in the middle.
       float a = 0;
-      if (y <= 7 && topAmt[y] > 0) a = topAmt[y] >= 1 ? 1 : clamp01(ax - (1 - topAmt[y]) * w + 0.5f);
-      if (y >= 8 && botAmt[y] > 0) a = botAmt[y] >= 1 ? 1 : clamp01(botAmt[y] * (w + 0.5f) - ax + 0.5f);
+      if (y <= 7 && topAmt[y] > 0) a = topAmt[y] >= 1 ? 1 : clamp01((ax - (1 - topAmt[y]) * w) * S + 0.5f);
+      if (y >= 8 && botAmt[y] > 0) a = botAmt[y] >= 1 ? 1 : clamp01((botAmt[y] * (w + 0.5f) - ax) * S + 0.5f);
       if (a <= 0) continue;
-      uint32_t c = lerpColor(0xE8B868, 0xC08848, fwHash(x * 17 + y * 31 + 870));
-      if (x < 7.5f - w * 0.4f) c = lerpColor(c, 0xF8D890, 0.3f);  // the lit side
+      uint32_t c = lerpColor(0xE8B868, 0xC08848, fwHash(px * 17 + py * 31 + 870));
+      if (cx(px) < 7.5f - w * 0.4f) c = lerpColor(c, 0xF8D890, 0.3f);  // the lit side
       if ((y <= 7 && (y == 1 || topAmt[y - 1] <= 0)) || (y >= 8 && y == surface)) c = lerpColor(c, 0xFFE0A0, 0.35f);  // the top layer
-      blendPx(x, y, c, a * inside);
+      blendPx(px, py, c, a * inside);
     }
   }
   // The thin falling stream, grains glinting as they drop.
   if (fill > 0 && fill < 1) {
-    blendPx(7, 7, 0xE8B868, 0.8f), blendPx(8, 7, 0xE8B868, 0.5f);
-    for (int y = 8; y < surface; y++) {
+    blendPxU(7, 7, 0xE8B868, 0.8f), blendPxU(8, 7, 0xE8B868, 0.5f);
+    int mid = 7.5f * S;  // the pixel just right of the middle
+    for (int y = 8 * S; y < surface * S; y++) {
       float g = fwHash(y * 7 + (int)(t * 24) * 13);
-      blendPx(7 + (g > 0.7f), y, lerpColor(0xD8A050, 0xFFF0C0, g), 0.55f + 0.45f * g);
+      blendPx(S > 1 ? mid - (g < 0.4f) : 7 + (g > 0.7f), y, lerpColor(0xD8A050, 0xFFF0C0, g), 0.55f + 0.45f * g);
     }
-    if (fwHash((int)(t * 10) + 880) > 0.6f) blendPx(7 + (fwHash((int)(t * 10) + 881) > 0.5f ? 2 : -1), surface - 1, 0xE8B868, 0.5f);
+    if (fwHash((int)(t * 10) + 880) > 0.6f) blendPxU(7 + (fwHash((int)(t * 10) + 881) > 0.5f ? 2 : -1), surface - 1, 0xE8B868, 0.5f);
   }
   // Light glinting on the glass.
-  for (int y : {2, 3, 4, 5, 10, 11, 12, 13}) blendPx(roundf(7.5f - halfW(y) + 0.6f), y, 0xE0F4FF, 0.55f);
+  for (int y = 2 * S; y < 14 * S; y++) {
+    int r = y * SK;
+    if (r == 6 || r == 7 || r == 8 || r == 9) continue;
+    blendPx(roundf(nx(7.5f - halfW(cx(y)) + 0.6f)), y, 0xE0F4FF, 0.55f);
+  }
   // The wooden frame: turned posts and two end caps.
   for (int y = 1; y < 15; y++) {
     bool bead = y == 3 || y == 7 || y == 8 || y == 12;
-    setPx(1, y, bead ? 0x9A6030 : 0x5A3418), setPx(14, y, bead ? 0x7A4824 : 0x4A2A12);
+    setPxU(1, y, bead ? 0x9A6030 : 0x5A3418), setPxU(14, y, bead ? 0x7A4824 : 0x4A2A12);
   }
-  for (int x = 0; x < W; x++) {
+  if (S > 1)  // round the posts: lit on their left edge
+    for (int y = S; y < 15 * S; y++) blendPx(2, y, 0xC08850, 0.35f), blendPx(29, y, 0xA07040, 0.3f);
+  for (int x = 0; x < PW; x++) {
     uint32_t c = x == 0 || x == 15 ? 0x4A2810 : lerpColor(0x9A5C28, 0x6A3C18, x / 15.0f);
-    setPx(x, 0, c), setPx(x, 15, c);
+    setPxU(x, 0, c), setPxU(x, 15, c);
   }
   // The turn: the whole hourglass rotates half a turn, smoothly sampled.
   if (p > RUN + HOLD) {
-    float ang = PI * smooth01((p - RUN - HOLD) / TURN), ca = cosf(ang), sa = sinf(ang);
-    static uint32_t tmp[H][W];
+    float ang = PI * smooth01((p - RUN - HOLD) / TURN), ca = fcos(ang), sa = fsin(ang);
+    static uint32_t tmp[MAXN][MAXN];
     memcpy(tmp, fb, sizeof(tmp));
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++) {
-        float dx = x - 7.5f, dy = y - 7.5f, sx = 7.5f + dx * ca + dy * sa, sy = 7.5f - dx * sa + dy * ca;
+        float m = (W - 1) / 2.0f, dx = x - m, dy = y - m, sx = m + dx * ca + dy * sa, sy = m - dx * sa + dy * ca;
         int x0 = floorf(sx), y0 = floorf(sy);
         float fx = sx - x0, fy = sy - y0;
         uint32_t b = bg(x, y);
@@ -968,8 +1076,8 @@ void fxBreatheGuide() {
   uint32_t c = lerpColor(0x30A0C0, 0xA080F0, k);
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float d = sqrtf((x - 7.5f) * (x - 7.5f) + (y - 7.5f) * (y - 7.5f));
-      float inside = clamp01(r - d + 0.5f);
+      float d = sqrtf((cx(x) - 7.5f) * (cx(x) - 7.5f) + (cx(y) - 7.5f) * (cx(y) - 7.5f));
+      float inside = clamp01((r - d) * S + 0.5f);
       float halo = clamp01(1 - (d - r) / 2.5f) * 0.25f;
       uint32_t bg = lerpColor(0x000204, scale(c, 40, 40, 40), halo * 4);
       fb[y][x] = lerpColor(bg, lerpColor(c, 0xFFFFFF, clamp01(1 - d / r) * 0.35f), inside);
@@ -1016,7 +1124,7 @@ void fxHalloween() {
   for (int i = 0; i < 6; i++) {
     int sx = fwHash(i * 7 + 300) * 16, sy = fwHash(i * 7 + 301) * 6;
     if (sx > 7 && sy < 7) continue;  // not over the moon
-    float tw = 0.5f + 0.5f * sinf(t * (1.5f + i * 0.3f) + i * 2);
+    float tw = 0.5f + 0.5f * fsin(t * (1.5f + i * 0.3f) + i * 2);
     bBlend(sx, sy, 0xE0D8FF, 0.25f + 0.5f * tw);
   }
   // The moon with a soft glow and a few craters.
@@ -1037,7 +1145,7 @@ void fxHalloween() {
   float cx = pmod(t * 1.1f, 30) - 7;
   for (int y = 2; y < 7; y++)
     for (int x = 0; x < W; x++) {
-      float a = bClamp(1 - fabsf(y - 4.2f - 0.4f * sinf(x * 0.8f)) / 1.3f) * bClamp(1 - fabsf(x - cx) / 5.5f);
+      float a = bClamp(1 - fabsf(y - 4.2f - 0.4f * fsin(x * 0.8f)) / 1.3f) * bClamp(1 - fabsf(x - cx) / 5.5f);
       bBlend(x, y, 0x584870, a * 0.7f);
     }
   // Bats flit past the moon, flapping.
@@ -1046,7 +1154,7 @@ void fxHalloween() {
     if (bp > 1) continue;
     bool left = i & 1;
     float bx = left ? lerpf(-2, 18, bp) : lerpf(18, -2, bp);
-    float by = 2.5f + i * 1.6f + 1.4f * sinf(bp * 9 + i);
+    float by = 2.5f + i * 1.6f + 1.4f * fsin(bp * 9 + i);
     int ix = roundf(bx), iy = roundf(by), up = (int)(t * 9 + i) % 2;
     uint32_t bc = 0x08040C;
     bBlend(ix, iy, bc, 1);
@@ -1057,7 +1165,7 @@ void fxHalloween() {
   float gp = pmod(t, 19);
   if (gp < 10) {
     bool rightward = (int)(t / 19) % 2 == 0;
-    float gx = rightward ? lerpf(-4, 20, gp / 10) : lerpf(20, -4, gp / 10), gy = 6 + 1.3f * sinf(t * 2.2f);
+    float gx = rightward ? lerpf(-4, 20, gp / 10) : lerpf(20, -4, gp / 10), gy = 6 + 1.3f * fsin(t * 2.2f);
     float lean = rightward ? -0.3f : 0.3f;
     for (int y = (int)gy - 4; y <= (int)gy + 6; y++)
       for (int x = (int)gx - 4; x <= (int)gx + 4; x++) {
@@ -1066,7 +1174,7 @@ void fxHalloween() {
           float px = x + 0.25f + (k & 1) * 0.5f, py = y + 0.25f + (k >> 1) * 0.5f;
           float sx = px - gx - lean * (py - gy);
           bool head = sqf(sx) + sqf(py - gy) < 6.8f;
-          float bottom = gy + 3.6f + 0.6f * sinf(px * 2.2f + t * 9);
+          float bottom = gy + 3.6f + 0.6f * fsin(px * 2.2f + t * 9);
           bool body = py >= gy && py < bottom && fabsf(sx) < 2.6f;
           n += head || body;
         }
@@ -1103,7 +1211,7 @@ void fxHalloween() {
   // Fog rolling along the ground.
   for (int y = 10; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float f = 0.5f + 0.25f * sinf(x * 0.7f + t * 0.9f + y) + 0.25f * sinf(x * 0.31f - t * 0.5f + y * 2.1f);
+      float f = 0.5f + 0.25f * fsin(x * 0.7f + t * 0.9f + y) + 0.25f * fsin(x * 0.31f - t * 0.5f + y * 2.1f);
       bBlend(x, y, 0x9080B8, f * bClamp((y - 9.0f) / 3.5f) * 0.65f);
     }
   for (int r = 0; r < 8; r++)
@@ -1179,7 +1287,7 @@ void fxHearts() {
     }
   for (int i = 0; i < 6; i++) {
     float bx = pmod(fwHash(i * 5 + 1) * 22 + t * (0.25f + 0.3f * fwHash(i * 5 + 2)), 24) - 4;
-    float by = fwHash(i * 5 + 3) * 16 + 1.5f * sinf(t * 0.4f + i), br = 1.6f + 1.6f * fwHash(i * 5 + 4);
+    float by = fwHash(i * 5 + 3) * 16 + 1.5f * fsin(t * 0.4f + i), br = 1.6f + 1.6f * fwHash(i * 5 + 4);
     uint32_t bc = i % 2 ? 0xFF80C0 : 0xC070FF;
     for (int y = max(0, (int)(by - br - 1)); y <= min(H - 1, (int)(by + br + 1)); y++)
       for (int x = max(0, (int)(bx - br - 1)); x <= min(W - 1, (int)(bx + br + 1)); x++) {
@@ -1204,7 +1312,7 @@ void fxHearts() {
     for (int i = 0; i < 22; i++) {
       HeartBit &b = heartBits[i];
       float a = i * 6.2832f / 22 + rnd(-0.15f, 0.15f), v = rnd(5, 11);
-      b = {7.5f + cosf(a) * 2.5f, 7.5f + sinf(a) * 2.5f, cosf(a) * v, sinf(a) * v - 2, 1, rnd(0.9f, 1.4f), COLORS[random(5)]};
+      b = {7.5f + fcos(a) * 2.5f, 7.5f + fsin(a) * 2.5f, fcos(a) * v, fsin(a) * v - 2, 1, rnd(0.9f, 1.4f), COLORS[random(5)]};
     }
   }
   // Little hearts float up behind, swaying; smaller ones are fainter and slower.
@@ -1212,7 +1320,7 @@ void fxHearts() {
     h.y -= h.v * dt;
     if (h.y < -2 * h.s - 1) spawn(h, false);
     float a = 0.35f + 0.35f * (h.s - 1.1f);
-    drawHeart(h.x + 1.1f * sinf(t * 1.6f + h.phase), h.y, h.s, h.c, a, false);
+    drawHeart(h.x + 1.1f * fsin(t * 1.6f + h.phase), h.y, h.s, h.c, a, false);
   }
   // Rings of light pulse out from the heart on each beat.
   if (k > 0.5f && p < 11) {
@@ -1238,7 +1346,7 @@ void fxHearts() {
   }
   // A few sparkles twinkle here and there.
   for (int i = 0; i < 5; i++) {
-    float tw = sinf(t * 2.3f + i * 2.1f);
+    float tw = fsin(t * 2.3f + i * 2.1f);
     if (tw < 0.7f) continue;
     int slot = (int)((t * 2.3f + i * 2.1f) / 6.2832f);
     int sx = fwHash(i * 31 + slot * 7) * 16, sy = fwHash(i * 31 + slot * 7 + 1) * 16;
@@ -1310,7 +1418,7 @@ void fwBurst(float x, float y, uint32_t c, int kind) {
     float a = made * 6.2832f / n + rnd(-0.08f, 0.08f);
     float v = kind == 0 ? rnd(6.2f, 6.8f) : kind == 1 ? rnd(3, 5.5f) : rnd(3.5f, 7.5f);  // ring, willow, peony
     uint32_t col = kind == 1 ? 0xFFC050 : kind == 2 && (made & 1) ? c2 : c;
-    s = {x, y, cosf(a) * v, sinf(a) * v, 1, kind == 1 ? 0.45f : 0.75f, col};
+    s = {x, y, fcos(a) * v, fsin(a) * v, 1, kind == 1 ? 0.45f : 0.75f, col};
     if (++made >= n) break;
   }
 }
@@ -1371,7 +1479,7 @@ void nyCity(float t, float light, uint32_t lightC, float flash) {
     for (int y = H - h; y < H; y++) {
       uint32_t c = lerpColor((x / 2) % 2 ? 0x2A2448 : 0x201A3A, lightC, light * 0.35f + flash * 0.3f);
       bool win = (x % 2 == 0) && (y - (H - h)) % 2 == 1 && fwHash(x * 31 + y * 7) > 0.55f;
-      if (win) c = lerpColor(0x705018, 0xFFD060, 0.5f + 0.5f * sinf(t * 0.7f + x * 3 + y));
+      if (win) c = lerpColor(0x705018, 0xFFD060, 0.5f + 0.5f * fsin(t * 0.7f + x * 3 + y));
       fb[y][x] = c;
     }
   }
@@ -1428,7 +1536,7 @@ void fxNewYear() {
       for (int x = 0; x < W; x++) fb[y][x] = lerpColor(lerpColor(0x050320, 0x26144E, y / 15.0f), 0xFFF0D0, flash * 0.7f);
     for (int i = 0; i < 9; i++) {
       int sx = fwHash(i * 11 + 500) * 16, sy = fwHash(i * 11 + 501) * 9;
-      blendPx(sx, sy, 0xD0D8FF, 0.25f + 0.35f * (0.5f + 0.5f * sinf(t * 2 + i * 1.7f)));
+      blendPx(sx, sy, 0xD0D8FF, 0.25f + 0.35f * (0.5f + 0.5f * fsin(t * 2 + i * 1.7f)));
     }
     if (p >= 4 && !boomed) {
       boomed = true;
@@ -1441,7 +1549,7 @@ void fxNewYear() {
     if (p < 1.2f) {
       float a = clamp01((p + INTRO) / 0.5f) * clamp01((1.2f - p) / 0.5f);
       for (int i = 0; i < 4; i++)
-        drawGlyph(old[i], i * 4, 1, lerpColor(0x9098C0, 0xE0E8FF, 0.5f + 0.5f * sinf(t * 2 - i)), 1, a);
+        drawGlyph(old[i], i * 4, 1, lerpColor(0x9098C0, 0xE0E8FF, 0.5f + 0.5f * fsin(t * 2 - i)), 1, a);
     }
     // Countdown: big numbers that pop in, with a ring of light on each beat.
     if (p >= 1 && p < 4) {
@@ -1461,7 +1569,7 @@ void fxNewYear() {
     if (p >= 4.1f) {
       float a = clamp01((p - 4.1f) / 0.5f) * clamp01((LEN - 0.5f - p) / 0.8f);
       for (int i = 0; i < 4; i++) {
-        float sh = 0.5f + 0.5f * sinf(t * 4 - i * 0.9f);
+        float sh = 0.5f + 0.5f * fsin(t * 4 - i * 0.9f);
         drawGlyph(ys[i], i * 4, 1, lerpColor(0xFF9810, 0xFFF4C0, sh), 1, a);
       }
       float sp = pmod(t * 6, 22) - 3;
@@ -1474,7 +1582,7 @@ void fxNewYear() {
       for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x1A0C30, 0x3A1A3A, y / 15.0f);
     for (int i = 0; i < 7; i++) {  // warm party lights, out of focus
       float bx = fwHash(i * 9 + 50) * 16, by = 4 + fwHash(i * 9 + 51) * 11;
-      softGlow(bx, by, 2.2f, i % 2 ? 0x503810 : 0x401838, 0.5f + 0.5f * sinf(t * 1.3f + i));
+      softGlow(bx, by, 2.2f, i % 2 ? 0x503810 : 0x401838, 0.5f + 0.5f * fsin(t * 1.3f + i));
     }
     float meet = ease(clamp01((q - 0.4f) / 1.2f)) - 0.25f * ease(clamp01((q - 2) / 0.6f));
     float lx = lerpf(-4, 4.5f, meet), rx = lerpf(17, 8.5f, meet);
@@ -1496,7 +1604,7 @@ void fxNewYear() {
       softGlow(cxp, 5, 3.5f, 0xFFE0A0, a * 1.2f);
       for (int k = 0; k < 8; k++) {
         float an = k * 0.785f, r = 1 + ck * 4;
-        addAA(cxp + cosf(an) * r - 0.5f, 5 + sinf(an) * r - 0.5f, bScale(0xFFF0C0, a));
+        addAA(cxp + fcos(an) * r - 0.5f, 5 + fsin(an) * r - 0.5f, bScale(0xFFF0C0, a));
       }
     }
     if (q > 1.8f && q < 6.8f) scrollBanner("HAPPY NEW YEAR!", (q - 1.8f) / 5, 0, 0.45f);
@@ -1507,7 +1615,7 @@ void fxNewYear() {
   for (auto &c : nyConfetti) {
     if (c.y > 20 || toast) continue;
     c.y += c.v * dt, c.ph += dt * 5;
-    blendPx(roundf(c.x + 0.8f * sinf(c.ph * 0.5f)), roundf(c.y), c.c, 0.4f + 0.5f * fabsf(sinf(c.ph)));
+    blendPx(roundf(c.x + 0.8f * fsin(c.ph * 0.5f)), roundf(c.y), c.c, 0.4f + 0.5f * fabsf(fsin(c.ph)));
     if (c.y > 16 && p < 10) c.y = rnd(-4, -1), c.x = rnd(0, 16);
   }
   gammaAll();
@@ -1548,7 +1656,7 @@ void fxBirthday() {
   for (int y = 14; y < H; y++)
     for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x1A0C06, (x + y) % 5 ? 0x7A4420 : 0x5A3010, max(room, lit * 0.5f));
   // Balloons bobbing at the sides, tied to the table.
-  struct { float x, y; uint32_t c; } BL[2] = {{1.8f, 4 + 0.6f * sinf(t * 1.3f)}, {14.2f, 3.5f + 0.6f * sinf(t * 1.1f + 2)}};
+  struct { float x, y; uint32_t c; } BL[2] = {{1.8f, 4 + 0.6f * fsin(t * 1.3f)}, {14.2f, 3.5f + 0.6f * fsin(t * 1.1f + 2)}};
   BL[0].c = 0xFF3060, BL[1].c = 0x40A0FF;
   float bk = max(room, lit * 0.6f);
   for (auto &b : BL) {
@@ -1560,7 +1668,7 @@ void fxBirthday() {
         if (sqf(x + 0.5f - (b.x - 0.6f)) + sqf(y + 0.5f - (b.y - 0.9f)) < 0.35f) c = lerpColor(c, 0xFFFFFF, 0.7f);
         blendPx(x, y, bScale(c, 0.25f + 0.75f * bk), clamp01((1.2f - d) * 3));
       }
-    for (int y = (int)(b.y + 2.3f); y < 14; y++) blendPx(roundf(b.x + 0.4f * sinf(t * 2 + y)), y, 0xB0A0B0, 0.4f * bk + 0.1f);
+    for (int y = (int)(b.y + 2.3f); y < 14; y++) blendPx(roundf(b.x + 0.4f * fsin(t * 2 + y)), y, 0xB0A0B0, 0.4f * bk + 0.1f);
   }
   // The cake: two tiers on the table, iced, dripping and sprinkled.
   float ck = 0.35f + 0.65f * max(room, lit * 0.85f);
@@ -1581,29 +1689,29 @@ void fxBirthday() {
     int x = CX[i];
     for (int y = 5; y <= 7; y++) fb[y][x] = bScale((y + i) % 2 ? 0x60C0FF : 0xFFFFFF, max(ck, 0.6f));
     if (fl[i] > 0) {
-      float f = fl[i] * (0.82f + 0.18f * sinf(t * 17 + i * 5) * sinf(t * 7.3f + i));
+      float f = fl[i] * (0.82f + 0.18f * fsin(t * 17 + i * 5) * fsin(t * 7.3f + i));
       int lean = puff > 0.3f ? 1 : 0;
       softGlow(x, 3.6f, 4, 0x903810, f * 0.9f);
       blendPx(x, 4, lerpColor(0xFF7010, 0xFFF4B0, f), f);
-      blendPx(x + lean, 3, 0xFF9020, f * (0.8f + 0.2f * sinf(t * 11 + i)));
-      if (sinf(t * 9 + i * 2) > 0.2f) blendPx(x + lean, 2, 0xFF5010, f * 0.5f);
+      blendPx(x + lean, 3, 0xFF9020, f * (0.8f + 0.2f * fsin(t * 11 + i)));
+      if (fsin(t * 9 + i * 2) > 0.2f) blendPx(x + lean, 2, 0xFF5010, f * 0.5f);
     } else if (p > 7.6f && p < 11) {  // a curl of smoke
       float age = p - (7.6f + i * 0.25f);
-      if (age > 0 && age < 2.2f) blendPx(roundf(x + 0.7f * sinf(age * 5)), roundf(3.5f - age * 2.2f), 0x9A90A0, 0.65f * (1 - age / 2.2f));
+      if (age > 0 && age < 2.2f) blendPx(roundf(x + 0.7f * fsin(age * 5)), roundf(3.5f - age * 2.2f), 0x9A90A0, 0.65f * (1 - age / 2.2f));
     }
   }
   // Make a wish: twinkles drift around the candles.
   if (p > 2.2f && p < 7)
     for (int i = 0; i < 4; i++) {
       float a = t * 1.2f + i * 1.57f;
-      float tw = 0.5f + 0.5f * sinf(t * 5 + i * 2);
-      blendPx(roundf(8 + 5.5f * cosf(a)), roundf(3.5f + 2 * sinf(a)), 0xFFF0C0, tw * 0.8f);
+      float tw = 0.5f + 0.5f * fsin(t * 5 + i * 2);
+      blendPx(roundf(8 + 5.5f * fcos(a)), roundf(3.5f + 2 * fsin(a)), 0xFFF0C0, tw * 0.8f);
     }
   // The puff: wavy lines of breath sweeping in from the left.
   if (puff > 0)
     for (int k = 0; k < 3; k++) {
       float hx = (p - 7.2f) * 16 - k * 3;
-      for (int j = 0; j < 3; j++) blendPx(roundf(hx - j), 3 + k + (int)(0.6f * sinf(hx + j)), 0xD0E0FF, 0.45f * (1 - j / 3.0f));
+      for (int j = 0; j < 3; j++) blendPx(roundf(hx - j), 3 + k + (int)(0.6f * fsin(hx + j)), 0xD0E0FF, 0.45f * (1 - j / 3.0f));
     }
   // Party poppers burst from both corners when the lights come on.
   if (p > 8.8f && !popped) {
@@ -1611,21 +1719,21 @@ void fxBirthday() {
     for (int i = 0; i < 48; i++) {
       bool left = i & 1;
       float a = left ? rnd(-1.45f, -0.75f) : rnd(-2.4f, -1.7f), v = rnd(8, 15);
-      bdBits[i] = {left ? 0.5f : 15.5f, 14, cosf(a) * v, sinf(a) * v, 1, COL[esp_random() % 6]};
+      bdBits[i] = {left ? 0.5f : 15.5f, 14, fcos(a) * v, fsin(a) * v, 1, COL[esp_random() % 6]};
     }
   }
   for (auto &b : bdBits) {
     if (b.life <= 0) continue;
     b.vx *= 1 - 1.8f * dt, b.vy = b.vy * (1 - 1.8f * dt) + 5 * dt;
     b.x += b.vx * dt, b.y += b.vy * dt, b.life -= dt * 0.14f;
-    if (b.y < 16) blendPx(roundf(b.x + 0.5f * sinf(t * 4 + b.y)), roundf(b.y), b.c, min(1.0f, b.life * 2) * (0.6f + 0.4f * sinf(t * 9 + b.x * 3)));
+    if (b.y < 16) blendPx(roundf(b.x + 0.5f * fsin(t * 4 + b.y)), roundf(b.y), b.c, min(1.0f, b.life * 2) * (0.6f + 0.4f * fsin(t * 9 + b.x * 3)));
   }
   // Bunting overhead, then the message.
   bool message = p > 9.3f && p < 17;
   if (!message && room > 0) {
-    for (int x = 0; x < W; x++) blendPx(x, roundf(0.3f + 1.2f * sinf(PI * x / 15.0f)), 0xE0D0C0, 0.6f * room);
+    for (int x = 0; x < W; x++) blendPx(x, roundf(0.3f + 1.2f * fsin(PI * x / 15.0f)), 0xE0D0C0, 0.6f * room);
     for (int i = 0; i < 4; i++) {
-      int fx = 2 + i * 4, fy = roundf(0.3f + 1.2f * sinf(PI * fx / 15.0f)) + 1;
+      int fx = 2 + i * 4, fy = roundf(0.3f + 1.2f * fsin(PI * fx / 15.0f)) + 1;
       uint32_t c = COL[(i + 1) % 6];
       blendPx(fx - 1, fy, c, room), blendPx(fx, fy, c, room), blendPx(fx + 1, fy, c, room), blendPx(fx, fy + 1, c, room);
     }
@@ -1641,7 +1749,7 @@ struct AnPetal { float x, y, v, ph; } anPetals[10];
 
 // A gold ring seen at an angle: spin 0 shows its face, PI/2 shows its edge.
 void anRing(float cx, float cy, float R, float spin, bool diamond, float t, float alpha) {
-  float rx = max(0.6f, R * fabsf(cosf(spin))), ry = R;
+  float rx = max(0.6f, R * fabsf(fcos(spin))), ry = R;
   for (int y = (int)(cy - ry - 2); y <= (int)(cy + ry + 2); y++)
     for (int x = (int)(cx - rx - 2); x <= (int)(cx + rx + 2); x++) {
       float dx = (x + 0.5f - cx) / rx, dy = (y + 0.5f - cy) / ry, d = sqrtf(dx * dx + dy * dy);
@@ -1649,13 +1757,13 @@ void anRing(float cx, float cy, float R, float spin, bool diamond, float t, floa
       blendPx(x, y, 0x10040A, clamp01(1.9f - band) * 0.7f * alpha);  // a dark edge so the gold stands out
       float a = clamp01(1.3f - band * 1.2f);
       if (a <= 0) continue;
-      float lit = clamp01(0.55f - dx * 0.35f - dy * 0.45f + 0.25f * sinf(spin * 2));
+      float lit = clamp01(0.55f - dx * 0.35f - dy * 0.45f + 0.25f * fsin(spin * 2));
       blendPx(x, y, lerpColor(0xD08A18, 0xFFF4B0, lit), a * alpha);
     }
   if (diamond) {  // a sparkling stone on top
     int sx = roundf(cx - 0.5f), sy = roundf(cy - ry - 1.4f);
     blendPx(sx, sy, 0xC8F0FF, alpha);
-    float tw = sinf(t * 3.1f);
+    float tw = fsin(t * 3.1f);
     if (tw > 0.6f) {
       float k = (tw - 0.6f) / 0.4f * alpha;
       blendPx(sx - 1, sy, 0xFFFFFF, k), blendPx(sx + 1, sy, 0xFFFFFF, k);
@@ -1674,19 +1782,19 @@ void fxAnniversary() {
     for (int x = 0; x < W; x++) fb[y][x] = lerpColor(0x1A0828, 0x5A1840, y / 15.0f);
   for (int i = 0; i < 10; i++) {
     int sx = fwHash(i * 13 + 700) * 16, sy = fwHash(i * 13 + 701) * 12;
-    blendPx(sx, sy, 0xFFE8F0, 0.2f + 0.4f * (0.5f + 0.5f * sinf(t * 1.7f + i * 2.3f)));
+    blendPx(sx, sy, 0xFFE8F0, 0.2f + 0.4f * (0.5f + 0.5f * fsin(t * 1.7f + i * 2.3f)));
   }
   // The heart that glows behind the rings once they meet, beating softly.
   float hk = clamp01((p - 5.6f) / 1.2f) * clamp01((LEN - 0.8f - p) / 1);
   if (hk > 0) {
-    float beat = 1 + 0.05f * sinf(t * 4.2f);
+    float beat = 1 + 0.05f * fsin(t * 4.2f);
     softGlow(8, 8.5f, 8, 0x501028, hk);
     drawHeart(8, 8.8f, 5.6f * beat, 0xB01838, hk * 0.6f, true);
   }
   // The rings roll in from both sides, spinning, and slow as they link.
   float m = ease(clamp01((p - 0.5f) / 4.5f));
   float spinL = (1 - m) * 14 + 0.5f, spinR = -(1 - m) * 14 - 0.5f;
-  float bob = p > 5 ? 0.5f * sinf(t * 1.6f) : 0;
+  float bob = p > 5 ? 0.5f * fsin(t * 1.6f) : 0;
   // They settle a little lower while the message scrolls above them.
   float ringsY = 8.6f + 1.4f * clamp01((p - 9.6f) / 0.6f) * (1 - clamp01((p - 18.2f) / 0.6f)) + bob;
   float lx = lerpf(-5, 6.4f, m), rx = lerpf(21, 9.6f, m);
@@ -1702,21 +1810,21 @@ void fxAnniversary() {
     softGlow(8, 8.5f, 5, 0xFFE0B0, a * 1.3f);
     for (int k = 0; k < 10; k++) {
       float an = k * 0.628f + 0.3f, r = 1.5f + lk * 6;
-      addAA(8 + cosf(an) * r - 0.5f, 8.5f + sinf(an) * r - 0.5f, bScale(k % 2 ? 0xFFF0C0 : 0xFF90C0, a));
+      addAA(8 + fcos(an) * r - 0.5f, 8.5f + fsin(an) * r - 0.5f, bScale(k % 2 ? 0xFFF0C0 : 0xFF90C0, a));
     }
   }
   // "LOVE" in the heart at the end.
   if (p > 19 && p < LEN - 0.6f) {
     float a = clamp01((p - 19) / 0.6f) * clamp01((LEN - 0.6f - p) / 0.6f);
     const char *w = "LOVE";
-    for (int i = 0; i < 4; i++) drawGlyph(w[i], i * 4, 6, lerpColor(0xFFFFFF, 0xFFC0D8, 0.5f + 0.5f * sinf(t * 3 - i)), 1, a);
+    for (int i = 0; i < 4; i++) drawGlyph(w[i], i * 4, 6, lerpColor(0xFFFFFF, 0xFFC0D8, 0.5f + 0.5f * fsin(t * 3 - i)), 1, a);
   }
   // Rose petals drift down, fluttering.
   for (auto &pt : anPetals) {
     pt.y += pt.v * dt, pt.ph += dt * 3;
     if (pt.y > 17) pt.y = rnd(-4, -1), pt.x = rnd(0, 16);
-    float x = pt.x + 1.2f * sinf(pt.ph * 0.6f);
-    blendPx(roundf(x), roundf(pt.y), lerpColor(0xFF4070, 0xFFA0C0, 0.5f + 0.5f * sinf(pt.ph)), 0.75f);
+    float x = pt.x + 1.2f * fsin(pt.ph * 0.6f);
+    blendPx(roundf(x), roundf(pt.y), lerpColor(0xFF4070, 0xFFA0C0, 0.5f + 0.5f * fsin(pt.ph)), 0.75f);
   }
   if (p > 10.2f && p < 18.4f) scrollBanner("HAPPY ANNIVERSARY *", (p - 10.2f) / 8.2f, 0xFFD8E8, 0.5f);
   gammaAll();
@@ -1745,9 +1853,10 @@ void fxBreathe() {
   float R = 2.8f + 3.4f * b;  // the glow's size
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
-      float n = vnoise(x * 0.22f + t * 0.12f, y * 0.22f - t * 0.07f);
-      float m = vnoise(x * 0.15f - t * 0.05f + 9, y * 0.15f + t * 0.09f + 4);
-      float d = sqrtf(sqf(x - CX) + sqf(y - CY));
+      float X = cx(x), Y = cx(y);
+      float n = vnoise(X * 0.22f + t * 0.12f, Y * 0.22f - t * 0.07f);
+      float m = vnoise(X * 0.15f - t * 0.05f + 9, Y * 0.15f + t * 0.09f + 4);
+      float d = sqrtf(sqf(X - CX) + sqf(Y - CY));
       float lvl = 0.12f + 0.24f * m + 0.18f * b * clamp01(1 - d / 11);
       fb[y][x] = bScale(lerpColor(shadeA, shadeB, n), lvl);
       // The glow itself, whiter in the middle at the top of the breath.
@@ -1763,8 +1872,8 @@ void fxBreathe() {
     uint32_t rc = lerpColor(c, 0xFFFFFF, 0.35f);
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++) {
-        float d = sqrtf(sqf(x - CX) + sqf(y - CY));
-        blendPx(x, y, rc, clamp01(1 - fabsf(d - rr) * 1.1f) * a);
+        float d = sqrtf(sqf(cx(x) - CX) + sqf(cx(y) - CY));
+        blendPx(x, y, rc, clamp01(1 - fabsf(d - rr) * 1.1f * S) * a);
       }
   }
   // Motes of light circling slowly, drawn in as it breathes in.
@@ -1772,16 +1881,17 @@ void fxBreathe() {
   for (int i = 0; i < 12; i++) {
     float h1 = fwHash(i * 13 + 701), h2 = fwHash(i * 13 + 702);
     float a = i * 2.4f + t * (0.12f + 0.12f * h1) * (i % 2 ? 1 : -1);
-    float rad = (4.5f + 3.5f * h2) * (1 - 0.6f * b) + 0.4f * sinf(t * 0.7f + i);
-    float tw = 0.5f + 0.5f * sinf(t * (1.3f + h1) + i * 1.9f);
-    blendPx(roundf(CX + rad * cosf(a)), roundf(CY + rad * sinf(a)), mc, 0.3f + 0.45f * tw);
+    float rad = (4.5f + 3.5f * h2) * (1 - 0.6f * b) + 0.4f * fsin(t * 0.7f + i);
+    float tw = 0.5f + 0.5f * fsin(t * (1.3f + h1) + i * 1.9f);
+    if (S > 1) addAAU(CX + rad * fcos(a), CY + rad * fsin(a), bScale(mc, 0.4f + 0.6f * tw));  // smooth gliding motes
+    else blendPx(roundf(CX + rad * fcos(a)), roundf(CY + rad * fsin(a)), mc, 0.3f + 0.45f * tw);
   }
   // A shimmer of sparkles at the top of the breath.
   if (p >= IN - 0.3f && p < IN + HOLD + 0.3f) {
     float k = clamp01(1 - fabsf(p - IN - HOLD / 2) / (HOLD / 2 + 0.3f));
     for (int i = 0; i < 4; i++) {
       float a = t * 1.6f + i * 1.571f;
-      blendPx(roundf(CX + (R - 0.5f) * cosf(a)), roundf(CY + (R - 0.5f) * sinf(a)), 0xFFFFFF, k * 0.85f);
+      blendPx(roundf(nx(CX + (R - 0.5f) * fcos(a))), roundf(nx(CY + (R - 0.5f) * fsin(a))), 0xFFFFFF, k * 0.85f);
     }
   }
   gammaAll();
