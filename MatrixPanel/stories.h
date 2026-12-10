@@ -2455,8 +2455,8 @@ int crystalCount;
 
 void crystalSeed() {
   memset(crystal, 0, sizeof(crystal));
-  for (int y = 7; y <= 8; y++)
-    for (int x = 7; x <= 8; x++) crystal[y][x] = 1, crystalCol[y][x] = dreamColor(0);
+  for (int y = H / 2 - 1; y <= H / 2; y++)
+    for (int x = W / 2 - 1; x <= W / 2; x++) crystal[y][x] = 1, crystalCol[y][x] = dreamColor(0);
   crystalCount = 4;
 }
 
@@ -2492,7 +2492,7 @@ void fxDream() {
     float ca = fcos(T * dream.rot), sa = fsin(T * dream.rot);
     for (int py = 0; py < H; py++)
       for (int px = 0; px < W; px++) {
-        float x0 = px - 7.5f, y0 = py - 7.5f;
+        float x0 = cx(px) - 7.5f, y0 = cx(py) - 7.5f;
         float x = x0 * ca - y0 * sa, y = x0 * sa + y0 * ca;
         if (dream.sym >= 1) x = fabsf(x);
         if (dream.sym >= 2) y = fabsf(y);
@@ -2523,21 +2523,23 @@ void fxDream() {
         fb[py][px] = dreamColor(v * 0.5f, 50 + 205 * band);
       }
   } else if (dream.kind == 5) {  // glowing trails following an invisible current
-    fadeAll(225, 225, 225);
+    if (S > 1) fadeAll(238, 238, 238);  // longer trails on the big canvas
+    else fadeAll(225, 225, 225);
     for (int i = 0; i < 16; i++) {
       DreamDot &p = dots[i];
-      float ang = 2 * fsin(p.x * dream.f1 * 0.4f + T) + 2 * fcos(p.y * dream.f2 * 0.4f - T * 0.8f);
-      p.x += fcos(ang) * 6 * sdt();
-      p.y += fsin(ang) * 6 * sdt();
+      float ang = 2 * fsin(p.x * SK * dream.f1 * 0.4f + T) + 2 * fcos(p.y * SK * dream.f2 * 0.4f - T * 0.8f);
+      p.x += fcos(ang) * 6 * S * sdt();
+      p.y += fsin(ang) * 6 * S * sdt();
       p.x = fmodf(p.x + W, W), p.y = fmodf(p.y + H, H);
       dreamPlot(p.x, p.y, dreamColor(i / 16.0f + T * 0.05f));
     }
   } else {  // a crystal grows from the centre, then dissolves
-    if (crystalCount < 150) {
-      for (int w = 0; w < 4; w++) {
+    const int CAP = 150 * S * S;  // the crystal fills the same share of a bigger canvas
+    if (crystalCount < CAP) {
+      for (int w = 0; w < 4 * S * S; w++) {
         int x = random(W), y = random(2) ? 0 : H - 1;
         if (random(2)) { int s = x; x = y; y = s; }
-        for (int step = 0; step < 300; step++) {
+        for (int step = 0; step < 300 * S; step++) {
           x = constrain(x + (int)random(3) - 1, 0, W - 1);
           y = constrain(y + (int)random(3) - 1, 0, H - 1);
           bool touch = false;
@@ -2547,7 +2549,7 @@ void fxDream() {
               if (nx >= 0 && ny >= 0 && nx < W && ny < H && crystal[ny][nx]) { touch = true; break; }
             }
           if (touch && !crystal[y][x]) {
-            uint32_t c = dreamColor(crystalCount / 150.0f);
+            uint32_t c = dreamColor(crystalCount / (float)CAP);
             int pts[4][2] = {{x, y}, {W - 1 - x, y}, {x, H - 1 - y}, {W - 1 - x, H - 1 - y}};
             for (int k = 0; k < (dream.sym ? 4 : 1); k++)
               if (!crystal[pts[k][1]][pts[k][0]]) {
@@ -2559,13 +2561,13 @@ void fxDream() {
           }
         }
       }
-    } else if (++crystalCount > 150 + 90) {
+    } else if (++crystalCount > CAP + 90) {
       crystalSeed();
     }
-    uint8_t dim = crystalCount > 150 ? 255 * (1 - (crystalCount - 150) / 90.0f) : 255;
+    uint8_t dim = crystalCount > CAP ? 255 * (1 - (crystalCount - CAP) / 90.0f) : 255;
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++) {
-        uint8_t v = dim * (0.7f + 0.3f * fsin(tsec * 3 + x * 0.9f + y * 1.3f));
+        uint8_t v = dim * (0.7f + 0.3f * fsin(tsec * 3 + (x * 0.9f + y * 1.3f) * SK));
         fb[y][x] = crystal[y][x] ? scale(crystalCol[y][x], v, v, v) : 0;
       }
   }

@@ -300,12 +300,29 @@ void pushFrame() {
   ledShow();
 }
 
-// Copies the canvas into shownFb at the LEDs' size, scaling a 16x16 canvas
-// up 2x for four panels.
-void presentCanvas() {
+// Copies the canvas into shownFb at the LEDs' size. A 16x16 canvas on four
+// panels is doubled with a pixel-art scaler (EPX) that rounds off staircase
+// diagonals, so sprites and text look drawn rather than blown up. Photos are
+// doubled plainly.
+void presentCanvas(bool smooth = true) {
   int k = ON / W;
-  for (int Y = 0; Y < ON; Y++)
-    for (int X = 0; X < ON; X++) shownFb[Y][X] = fb[Y / k][X / k];
+  if (k == 1) {
+    for (int Y = 0; Y < ON; Y++) memcpy(shownFb[Y], fb[Y], ON * sizeof(uint32_t));
+    return;
+  }
+  for (int y = 0; y < W; y++)
+    for (int x = 0; x < W; x++) {
+      uint32_t E = fb[y][x], *o0 = &shownFb[2 * y][2 * x], *o1 = &shownFb[2 * y + 1][2 * x];
+      o0[0] = o0[1] = o1[0] = o1[1] = E;
+      if (!smooth) continue;
+      uint32_t B = y > 0 ? fb[y - 1][x] : E, D = x > 0 ? fb[y][x - 1] : E;
+      uint32_t F = x < W - 1 ? fb[y][x + 1] : E, Hh = y < W - 1 ? fb[y + 1][x] : E;
+      if (B == Hh || D == F) continue;
+      if (D == B) o0[0] = D;
+      if (B == F) o0[1] = F;
+      if (D == Hh) o1[0] = D;
+      if (Hh == F) o1[1] = F;
+    }
 }
 
 // Sets the canvas size. Effects that can draw at 32x32 get it on four panels.
@@ -1310,9 +1327,95 @@ void fxSnake() {
   }
 }
 
-struct Flake { float x, y, v; } flakes[24];
+struct Flake { float x, y, v; } flakes[48];
 uint8_t snowPile[MAXN];
+void softGlow(float gx, float gy, float r, uint32_t c, float k);
+// The four-panel Snow: a three-tier tree with garland lights and a glowing
+// star, finer snow (some flakes near and big, most far and small), and a
+// soft drift that builds up and melts away.
+void fxSnow32() {
+  static bool melting;
+  if (fxFresh) {
+    for (int i = 0; i < 48; i++) flakes[i] = {rnd(0, W - 0.01f), rnd(-H, 0), i % 4 == 0 ? rnd(7, 10) : rnd(3, 6)};
+    memset(snowPile, 0, sizeof(snowPile));
+    melting = false;
+  }
+  for (int y = 0; y < H; y++) {
+    uint32_t c = lerpColor(0x000006, 0x040A20, y / (float)H);
+    for (int x = 0; x < W; x++) fb[y][x] = c;
+  }
+  const float TX = 16;
+  for (int k = 0; k < 3; k++) {
+    int top = 4 + 6 * k, bot = top + 10;
+    float wid = 5 + k * 3.5f;
+    for (int y = top; y <= bot; y++) {
+      float f = (y - top) / (float)(bot - top);
+      for (int x = 0; x < W; x++) {
+        float u = x + 0.5f - TX, hw = f * wid + 0.6f;
+        if (fabsf(u) > hw + 0.5f) continue;
+        if (y >= bot - 1 && y > bot - 0.2f - 1.2f * fabsf(fsin(u * 0.9f))) continue;  // a scalloped hem
+        float cov = constrain(hw + 0.5f - fabsf(u), 0.0f, 1.0f);
+        float sh = 0.5f + 0.35f * (u / hw) * 0.6f - 0.25f * f + 0.25f * ((x * 7 + y * 13) % 5 == 0);
+        uint32_t c = lerpColor(0x02300A, 0x1A8A30, constrain(sh, 0.0f, 1.0f));
+        fb[y][x] = lerpColor(fb[y][x], c, cov);
+      }
+    }
+    // A garland of lights draped across this tier.
+    for (int i = 0; i < 6 + 2 * k; i++) {
+      float f = (i + 0.5f) / (6 + 2 * k), u = (f * 2 - 1) * wid * 0.85f;
+      int lx = roundf(TX - 0.5f + u), ly = top + 7 + (int)roundf(1.6f * (1 - fabsf(f * 2 - 1)) - 1.2f * (u / wid));
+      float tw = 0.55f + 0.45f * fsin(tsec * 3 + i * 1.9f + k * 2.3f);
+      uint32_t lc = hsv(hueOf((i * 3 + k) % 5 * 13107 + 2000), 220, 255);
+      addPx(lx, ly, scale(lc, 255 * tw, 255 * tw, 255 * tw));
+      fbAdd(lx + 1, ly, scale(lc, 50 * tw, 50 * tw, 50 * tw)), fbAdd(lx - 1, ly, scale(lc, 50 * tw, 50 * tw, 50 * tw));
+    }
+  }
+  for (int y = 25; y < 29; y++)
+    for (int x = 14; x < 18; x++) fb[y][x] = x == 14 ? 0x2A1000 : 0x502008;
+  // The star on top, with a soft twinkling glow.
+  float st = 0.75f + 0.25f * fsin(tsec * 3);
+  softGlow(7.75f, 1.75f, 3.2f, 0x806000, st);
+  static const char *const STAR[] = {"..X..", "XXXXX", ".XXX.", "X...X"};
+  for (int r = 0; r < 4; r++)
+    for (int c = 0; c < 5; c++)
+      if (STAR[r][c] == 'X') fb[1 + r][14 + c] = rgb(255 * st, 210 * st, 40 * st);
+  // The drift builds up, then melts away.
+  int total = 0;
+  for (int x = 0; x < W; x++) total += snowPile[x];
+  if (total > W * 5) melting = true;
+  if (melting && rnd(0, 1) < sdt() * 30) {
+    int x = random(W);
+    if (snowPile[x]) snowPile[x]--;
+  }
+  if (melting && total == 0) melting = false;
+  for (int x = 0; x < W; x++) {
+    float h = (snowPile[max(0, x - 1)] + 2 * snowPile[x] + snowPile[min(W - 1, x + 1)]) / 4.0f;
+    for (int k = 0; k < (int)ceilf(h); k++) {
+      float cov = min(1.0f, h - k);
+      fb[H - 1 - k][x] = lerpColor(fb[H - 1 - k][x], k + 1 >= h ? 0xE0E4F4 : 0xA8AEC8, cov);
+    }
+  }
+  for (int i = 0; i < 48; i++) {
+    Flake &f = flakes[i];
+    bool big = f.v > 6.5f;
+    f.y += f.v * sdt();
+    f.x = fmodf(f.x + fsin(tsec * (big ? 1.6f : 2) + i) * sdt() * (big ? 2.4f : 1.4f) + W, W);
+    int fx = f.x;
+    if (f.y >= H - 1 - snowPile[fx]) {
+      if (!melting && snowPile[fx] < 8) {
+        snowPile[fx]++;
+        if (big) snowPile[(fx + 1) % W] = min(8, snowPile[(fx + 1) % W] + 1);
+      }
+      f = {rnd(0, W - 0.01f), rnd(-6, 0), big ? rnd(7, 10) : rnd(3, 6)};
+    } else if (f.y >= 0) {
+      if (big) addAA(f.x - 0.5f, f.y - 0.5f, 0xF0F0FF), addAA(f.x + 0.5f, f.y - 0.5f, 0x303040), addAA(f.x - 0.5f, f.y + 0.5f, 0x303040);
+      else addPx(fx, f.y, 0x9090A8);
+    }
+  }
+}
+
 void fxSnow() {
+  if (S > 1) return fxSnow32();
   static bool melting;
   if (fxFresh) {
     for (auto &f : flakes) f = {rnd(0, W - 0.01f), rnd(-16, 0), rnd(2, 4)};
@@ -1522,6 +1625,8 @@ bool fxHiRes(uint8_t e) {
     case FX_FIREFLIES: case FX_KOI: case FX_LEAVES: case FX_CANDLE: case FX_CAMPFIRE: case FX_RAINYWIN:
     case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
     case FX_SANDGARDEN: case FX_HOURGLASS: case FX_BREATHEGUIDE:
+    case FX_HALLOWEEN: case FX_SNOW: case FX_HEARTS: case FX_NEWYEAR: case FX_BIRTHDAY: case FX_ANNIVERSARY:
+    case FX_DREAM:
       return true;
     default: return false;
   }
@@ -2176,7 +2281,9 @@ void loop() {
   }
   // Blend the old picture into the new one at the LEDs' size, without
   // disturbing the effect's own frame (many effects build on the last frame).
-  presentCanvas();
+  // Grid games stay crisp; everything else drawn at 16x16 is smoothed.
+  bool grid = cfg.mode == MODE_EFFECT && (cfg.effect == FX_SNAKE || cfg.effect == FX_BRICKS);
+  presentCanvas(cfg.mode != MODE_IMAGE && !grid);
   float tp = transAt ? (now - transAt) / (float)TRANS_MS : 1;
   if (tp < 1) {
     for (int y = 0; y < ON; y++)
