@@ -371,8 +371,38 @@ uint32_t heatColor(uint8_t t) {
   return (uint32_t)ramp << 16;
 }
 
+// The full-screen fire on the 32x32 canvas. Heat rises a row per step,
+// blending with its neighbours, and is eaten away by a smooth pattern of
+// cool patches that drifts upwards with it, so solid tongues of flame
+// lick upwards, sway and break off.
+float vnoise(float x, float y);
+void fxFire32() {
+  static float acc;
+  static uint32_t s;
+  static uint8_t fuel[MAXN];
+  if (fxFresh) memset(heat, 0, sizeof(heat));
+  for (int n = ticks(acc, 26); n > 0; n--) {
+    s++;
+    float drift = s * 0.011f;
+    for (int y = H - 1; y >= 2; y--)
+      for (int x = 0; x < W; x++) {
+        int l = heat[max(x - 1, 0)][y - 1], r = heat[min(x + 1, W - 1)][y - 1];
+        float v = vnoise(x * 0.42f + drift, (y - (int)s) * 0.11f);
+        int cool = 4 + 36 * v * v * v + y / 4;
+        heat[x][y] = max(0, (heat[x][y - 1] * 2 + l + r + heat[x][y - 2] * 2) / 6 - cool);
+      }
+    for (int x = 0; x < W; x++) {
+      if (random(5) == 0) fuel[x] = random(170, 256);  // the logs flare and settle unevenly
+      heat[x][1] = (heat[x][1] + fuel[x]) / 2, heat[x][0] = fuel[x];
+    }
+  }
+  for (int x = 0; x < W; x++)
+    for (int y = 0; y < H; y++) fb[H - 1 - y][x] = heatColor(heat[x][y]);
+}
+
 void fxFire() {
   static float acc;
+  if (S > 1) return fxFire32();
   // On a taller canvas the fire steps twice as often and cools half as much
   // per step, so the flames still reach the same height on the panel.
   for (int n = ticks(acc, 25 * S); n > 0; n--) {
