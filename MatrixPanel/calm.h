@@ -51,6 +51,36 @@ void capsule(float ax, float ay, float bx, float by, float ra, float rb, uint32_
       if (cov > 0) blendPx(x, y, c, cov * a);
     }
 }
+// A candle flame: a teardrop with a round bottom and a pointed, swaying tip,
+// a blue base, an orange skin and a white-hot heart. In 16ths (index
+// coords, like cx()); base is the bottom, hgt the height, rad the widest
+// half-width, sway how far the tip leans, k the brightness.
+void drawFlame(float fx, float base, float hgt, float rad, float sway, float k, float t) {
+  int x0 = max(0, (int)floorf(nx(fx - rad - fabsf(sway) - 0.5f))), x1 = min(W - 1, (int)ceilf(nx(fx + rad + fabsf(sway) + 0.5f)));
+  int y0 = max(0, (int)floorf(nx(base - hgt - 0.3f))), y1 = min(H - 1, (int)ceilf(nx(base + 0.3f)));
+  const float o[2] = {-0.25f, 0.25f};
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++) {
+      float cov = 0, r = 0, g = 0, b = 0;
+      for (int j = 0; j < 2; j++)
+        for (int i = 0; i < 2; i++) {
+          float u = cx(x) + o[i] * SK, v = cx(y) + o[j] * SK, h = (base - v) / hgt;
+          if (h < 0 || h > 1) continue;
+          float mid = fx + sway * h * h + 0.12f * rad * h * fsin(t * 11 + h * 5);
+          float w = h < 0.28f ? rad * sqrtf(clamp01(1 - sqf((0.28f - h) / 0.28f)))
+                              : rad * (1 - sqf((h - 0.28f) / 0.72f) * (3 - 2 * (h - 0.28f) / 0.72f));
+          float n = fabsf(u - mid) / max(w, 0.01f);
+          if (n >= 1) continue;
+          float heat = (1 - n * n) * (1 - 0.75f * h);
+          uint32_t c = heat < 0.3f ? lerpColor(0xB01400, 0xFF5A08, heat / 0.3f)
+                       : heat < 0.6f ? lerpColor(0xFF5A08, 0xFFB030, (heat - 0.3f) / 0.3f)
+                                     : lerpColor(0xFFB030, 0xFFF6D8, (heat - 0.6f) / 0.4f);
+          if (h < 0.2f && n > 0.5f) c = lerpColor(c, 0x1830C0, clamp01((0.2f - h) / 0.12f) * clamp01((n - 0.5f) * 3) * 0.8f);
+          cov += 0.25f, r += (c >> 16 & 255) * 0.25f, g += (c >> 8 & 255) * 0.25f, b += (c & 255) * 0.25f;
+        }
+      if (cov > 0) blendPx(x, y, rgb(r / cov, g / cov, b / cov), cov * k);
+    }
+}
 inline float triSide(float px, float py, float ax, float ay, float bx, float by) {
   return (px - bx) * (ay - by) - (ax - bx) * (py - by);
 }
@@ -347,6 +377,10 @@ void fxCandle() {
   setPxU(10, 11, 0xF0DCB4), setPxU(10, 12, 0xE0C8A0), setPxU(10, 13, 0xC8B090);
   // The flame: a teardrop with a hot core and a blue base, leaning and stretching.
   softGlow(fx + sway * 0.5f, base - hgt * 0.45f, 3.4f, 0x3A1800, fl);
+  if (n > 1) {
+    blendPx(15, 19, 0x201008, 0.8f), blendPx(16, 19, 0x201008, 0.8f);  // the wick
+    drawFlame(fx, base + 0.1f, hgt, 1.45f, sway, 1, t);
+  } else
   for (int y = 0; y < 11 * n; y++)
     for (int x = 3 * n; x < 13 * n; x++) {
       float v = (base - cx(y)) / hgt;
@@ -1943,16 +1977,9 @@ void fxBirthday() {
       if (fl[i] > 0) {
         float f = fl[i] * (0.82f + 0.18f * fsin(t * 17 + i * 5) * fsin(t * 7.3f + i));
         float lean = puff > 0.3f ? 1.2f : 0.25f * fsin(t * 5 + i);
-        softGlow(CX[i], 3.6f, 4, 0x903810, f * 0.9f);
-        for (int y = 1; y < 10; y++)
-          for (int xx = x - 3; xx <= x + 4; xx++) {
-            float h = (9.6f - y) / (5.2f + 1.2f * f), sway = lean * h * h;
-            float dx = (xx + 0.5f - (x + 1) - sway) / (1.45f * (1 - h * 0.7f) + 0.12f);
-            if (h < 0 || h > 1 || fabsf(dx) > 1) continue;
-            float core = clamp01(1.1f - (dx * dx * 1.3f + sqf(h - 0.3f) * 2.5f));
-            blendPx(xx, y, lerpColor(0xFF4808, 0xFFFFE8, core), f * clamp01((1 - fabsf(dx)) * 3));
-          }
-        blendPx(x, 9, 0x281808, 0.8f), blendPx(x + 1, 9, 0x281808, 0.8f);  // the wick
+        softGlow(CX[i], 3, 2.4f, 0x803010, f * 0.7f);
+        blendPx(x, 9, 0x281808, 0.6f), blendPx(x + 1, 9, 0x281808, 0.6f);  // the wick
+        drawFlame(CX[i], 4.65f, 3.3f + 0.4f * f, 0.95f, lean * 0.6f, clamp01(f * 1.15f), t + i * 2.1f);
       } else if (p > 7.6f && p < 11) {  // a curl of smoke
         float age = p - (7.6f + i * 0.25f);
         if (age > 0 && age < 2.2f)
