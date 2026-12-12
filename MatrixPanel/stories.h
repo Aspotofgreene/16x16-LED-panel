@@ -74,7 +74,9 @@ void drawArt(const char *const *rows, int n, float fx, float fy, const Ink *pal,
 }
 
 // ---- Garden: a seed is rained on, grows, blooms, meets a bee, then fades ---
+void fxGarden32();  // in calm.h
 void fxGarden() {
+  if (S > 1) return fxGarden32();
   const float LEN = 30;
   static float drops[6][2];
   if (storyStart(LEN))
@@ -458,7 +460,9 @@ void fxFish() {
 }
 
 // ---- Day and night: sun, clouds, sunset, stars, a shooting star (loops) -----
+void fxDay32();  // in calm.h
 void fxDay() {
+  if (S > 1) return fxDay32();
   const float LEN = 32;
   storyStart(LEN);
   float t = storyT;

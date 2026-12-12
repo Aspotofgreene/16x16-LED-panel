@@ -2620,3 +2620,396 @@ void fxFish32() {
   blade(31.4f, 25, -0.04f, 2.6f, 1.4f, 0x0C3A14, 0x2A7A28, 0.95f);
   gammaAll();
 }
+
+// ============================================================================
+// Garden and Day & Night on four panels. Positions in canvas pixels (pixel i
+// spans i..i+1), with soft (anti-aliased) edges.
+// ============================================================================
+
+// A soft-edged filled circle.
+void aaDisc(float x, float y, float r, uint32_t c, float a = 1) {
+  for (int py = max(0, (int)(y - r - 1)); py <= min(H - 1, (int)(y + r + 1)); py++)
+    for (int px = max(0, (int)(x - r - 1)); px <= min(W - 1, (int)(x + r + 1)); px++) {
+      float k = clamp01(r + 0.5f - sqrtf(sqf(px + 0.5f - x) + sqf(py + 0.5f - y)));
+      if (k > 0) blendPx(px, py, c, k * a);
+    }
+}
+// A soft stroke in canvas pixels (capsule works in 16ths).
+inline void aaLine(float ax, float ay, float bx, float by, float ra, float rb, uint32_t c, float a = 1) {
+  capsule(ax * 0.5f, ay * 0.5f, bx * 0.5f, by * 0.5f, ra * 0.5f, rb * 0.5f, c, a);
+}
+// A puffy cloud: a shadowed underside with a lit top. w is its size (about 1..3).
+void puffCloud(float x, float y, float w, uint32_t lit, uint32_t shade, float a) {
+  static const float P[6][3] = {{-1.0f, 0.3f, 0.5f}, {-0.45f, -0.15f, 0.65f}, {0.2f, -0.4f, 0.75f},
+                                {0.8f, -0.05f, 0.6f}, {1.25f, 0.35f, 0.42f}, {0.1f, 0.35f, 0.6f}};
+  for (auto &p : P) aaDisc(x + p[0] * w * 2.4f, y + p[1] * w * 1.4f + 0.5f, p[2] * w * 2, shade, a);
+  for (auto &p : P) aaDisc(x + p[0] * w * 2.4f, y + p[1] * w * 1.4f - 0.3f, p[2] * w * 2 - 0.45f, lit, a);
+}
+// A small bird: two flapping wings. s is its size, ph the wing beat.
+void flyBird(float x, float y, float s, float ph, uint32_t c) {
+  float up = fsin(ph) * s * 0.9f;
+  aaLine(x, y, x - 1.6f * s, y - up, 0.4f, 0.2f, c);
+  aaLine(x, y, x + 1.6f * s, y - up, 0.4f, 0.2f, c);
+}
+
+// ---- Garden: a bird drops a seed, a rain cloud waters it, the sun and a
+// rainbow come out, it grows and opens into a big flower while smaller
+// flowers pop up around it; a bee and a butterfly visit, then the sun sets,
+// the petals fall and fireflies come out.
+void fxGarden32() {
+  const float LEN = 32, FX = 15.5f, GROUND = 25;
+  static float rain[22][2];
+  if (storyStart(LEN))
+    for (auto &d : rain) d[0] = -99, d[1] = 0;
+  float t = storyT, tt = tsec, dt = sdt();
+  float dawn = seg(0, 2.5f), clear = ease(seg(6.5f, 8.5f)), gloom = seg(3, 4.5f) * (1 - clear);
+  float sunset = seg(22, 27), dusk = seg(26.5f, 30);
+  // Sky: dawn, grey while it rains, bright blue, then sunset and dusk.
+  uint32_t top = lerpColor(0x1C3A80, 0x2A6AD8, dawn), low = lerpColor(0xB07A80, 0xA8D8F4, dawn);
+  top = lerpColor(top, 0x3A4458, gloom), low = lerpColor(low, 0x7A8494, gloom);
+  top = lerpColor(top, 0x3A1A68, sunset), low = lerpColor(low, 0xF07028, sunset);
+  top = lerpColor(top, 0x040818, dusk), low = lerpColor(low, 0x201838, dusk);
+  for (int y = 0; y < GROUND; y++) {
+    uint32_t c = lerpColor(top, low, y / (GROUND - 1));
+    for (int x = 0; x < W; x++) fb[y][x] = c;
+  }
+  // Stars at dusk.
+  for (int i = 0; i < 14 && dusk > 0; i++) {
+    float v = dusk * (0.5f + 0.5f * fsin(tt * 2 + i * 2.3f));
+    blendPx(fwHash(i + 800) * 32, fwHash(i + 820) * 14, 0xE0E8FF, v * 0.8f);
+  }
+  // The sun, with a glow and slowly turning rays; it sets at the end.
+  float sunK = 1 - gloom, sunY = t < 22 ? 6 : lerpf(6, 30, ease(seg(22, 29.5f)));
+  if (sunK > 0.02f && sunY < 29) {
+    uint32_t sc = lerpColor(0xFFF2A8, 0xFF6A18, sunset);
+    softGlow(25 * 0.5f, sunY * 0.5f, 5.5f, lerpColor(0x705018, 0x902808, sunset), sunK);
+    if (t > 7 && t < 23)
+      for (int i = 0; i < 8; i++) {
+        float a = i * PI / 4 + tt * 0.3f, k = sunK * (1 - sunset) * 0.5f;
+        aaLine(25 + 3.8f * fcos(a), sunY + 3.8f * fsin(a), 25 + 5.4f * fcos(a), sunY + 5.4f * fsin(a), 0.35f, 0.15f, 0xFFE070, k);
+      }
+    aaDisc(25, sunY, 2.6f, sc, sunK);
+  }
+  // A rainbow after the rain.
+  float rb = seg(7.5f, 9.5f) * (1 - seg(13, 16.5f));
+  if (rb > 0)
+    for (int y = 0; y < GROUND; y++)
+      for (int x = 0; x < W; x++) {
+        float d = sqrtf(sqf(x + 0.5f - 12) + sqf(y + 0.5f - 34)) - 19;
+        if (d < 0 || d > 5) continue;
+        blendPx(x, y, hsv(hueOf(d / 5 * 46000), 255, 255), rb * 0.4f * fsin(PI * d / 5));
+      }
+  // A hedge along the back and a white picket fence.
+  float light = (1 - dusk * 0.8f) * (1 - gloom * 0.3f);
+  uint8_t L = 255 * light;
+  for (int x = 0; x < W; x++) {
+    float hy = 17.5f + 1.3f * fsin(x * 0.55f) + 0.7f * fsin(x * 1.4f + 1);
+    for (int y = (int)hy; y < GROUND; y++) {
+      uint32_t c = fwHash(x * 7 + y * 13 + 810) > 0.75f ? 0x3A8A38 : 0x22602A;
+      blendPx(x, y, scale(lerpColor(c, 0xC05020, sunset * 0.2f), L, L, L), clamp01(y + 1 - hy));
+    }
+    int p = x % 5;
+    if (p < 2) {
+      for (int y = 19 + (p == 0); y < GROUND; y++) setPx(x, y, scale(p ? 0xC8C4B8 : 0xF0ECE0, L, L, L));
+    } else {
+      setPx(x, 20, scale(0xD8D4C8, L, L, L)), setPx(x, 23, scale(0xD8D4C8, L, L, L));
+    }
+  }
+  // Grass, swaying, and soil that darkens when it gets wet.
+  float wet = seg(4.5f, 6.5f) * (1 - seg(12, 20));
+  for (int x = 0; x < W; x++) {
+    for (int y = GROUND; y < H; y++) {
+      uint32_t c = y < GROUND + 2 ? (fwHash(x * 3 + y + 830) > 0.5f ? 0x3C9A30 : 0x2E8026)
+                                  : ((x * 3 + y * 5) % 7 ? 0x4A2A12 : 0x5E3A1C);
+      if (y >= GROUND + 2) c = lerpColor(c, 0x2A160A, wet * 0.6f);
+      setPx(x, y, scale(c, L, L, L));
+    }
+    float sw = 0.6f * fsin(tt * 1.3f + x * 0.4f);
+    if (fwHash(x + 840) > 0.3f) blendPx(x + (sw > 0.3f), GROUND - 1, scale(0x4CAA38, L, L, L), 0.9f);
+    if (fwHash(x + 850) > 0.7f) blendPx(x, GROUND - 2, scale(0x5CBA44, L, L, L), 0.6f);
+  }
+  // A bird flies over and drops the seed.
+  if (t < 3.3f) {
+    float bx = lerpf(-4, 36, t / 3.2f);
+    flyBird(bx, 6 + 0.6f * fsin(t * 5), 1.1f, tt * 14, 0x202830);
+    if (t > 1.56f) {
+      float sy = min(GROUND - 0.5f, 7 + 14 * sqf(t - 1.56f));
+      aaDisc(FX, sy, 0.6f, 0x8A5A2A);
+    }
+  } else if (t < 9) aaDisc(FX, GROUND - 0.4f, 0.6f, 0x6A4A2A);
+  // The rain cloud drifts in, rains, and drifts away.
+  float cx = lerpf(-12, 14, ease(seg(2.5f, 4.5f))) + 32 * ease(seg(6.5f, 9));
+  if (t > 4.2f && t < 7.2f) {
+    for (auto &d : rain) {
+      d[1] += 26 * dt;
+      if (d[1] > GROUND || d[0] < -50) {
+        if (d[0] > -50) aaDisc(d[0], GROUND - 0.3f, 0.7f, 0xA8C8F0, 0.6f);  // splash
+        d[0] = rnd(cx - 6, cx + 6), d[1] = rnd(8, 10);
+        if (t > 6.8f) d[0] = -99;
+      }
+      blendPx(d[0], d[1], 0x90B8F0, 0.85f), blendPx(d[0], d[1] - 1, 0x6890D0, 0.4f);
+    }
+  }
+  if (t > 2.5f && t < 9.5f) puffCloud(cx, 5, 2.4f, 0x9AA0B0, 0x5A6070, 1);
+  // Smaller flowers come up around it: daisies, tulips and a purple one.
+  static const float SIDE[4][4] = {{4.5f, 7, 0, 10.5f}, {9, 5, 1, 11.2f}, {22.5f, 6, 2, 11.8f}, {28, 8, 0, 12.4f}};
+  static const uint32_t HEAD[3] = {0xF4F4F4, 0xE82030, 0x9A40E0};
+  for (auto &f : SIDE) {
+    float g = ease(seg(f[3], f[3] + 2.5f));
+    if (g <= 0) continue;
+    float h = f[1] * g, sw = 0.5f * fsin(tt * 1.1f + f[0]);
+    float hx = f[0] + sw * g, hy = GROUND - h;
+    aaLine(f[0], GROUND, hx, hy, 0.4f, 0.3f, scale(0x2E8A2A, L, L, L));
+    float o = clamp01((g - 0.6f) / 0.4f);
+    if (o <= 0) continue;
+    uint32_t hc = scale(HEAD[(int)f[2]], L, L, L);
+    if (f[2] == 1) {  // tulip: a cup with pointed tips
+      aaDisc(hx, hy, 1.4f * o, hc);
+      aaLine(hx - 1.1f * o, hy, hx - 1.2f * o, hy - 1.8f * o, 0.5f, 0.1f, hc);
+      aaLine(hx + 1.1f * o, hy, hx + 1.2f * o, hy - 1.8f * o, 0.5f, 0.1f, hc);
+      aaLine(hx, hy, hx, hy - 1.9f * o, 0.5f, 0.1f, hc);
+    } else {  // daisy-like: petals round a yellow middle
+      for (int i = 0; i < 6; i++) {
+        float a = i * PI / 3 + sw * 0.3f;
+        aaLine(hx, hy, hx + 1.7f * o * fcos(a), hy + 1.7f * o * fsin(a), 0.5f, 0.45f, hc);
+      }
+      aaDisc(hx, hy, 0.7f * o, scale(0xFFC820, L, L, L));
+    }
+  }
+  // The stem grows, with leaves unfurling.
+  float grow = ease(seg(8.5f, 14));
+  float fy = GROUND - 13 * grow, fx = FX;
+  if (grow > 0) {
+    float px = FX, py = GROUND;
+    for (int k = 1; k <= 6; k++) {
+      float s = k / 6.0f;
+      float nx = FX + 0.9f * fsin(s * 2.5f + tt * 0.8f) * s * grow, ny = GROUND - 13 * grow * s;
+      aaLine(px, py, nx, ny, 0.55f, 0.45f, scale(0x2A8A28, L, L, L));
+      px = nx, py = ny;
+    }
+    fx = px, fy = py;
+    for (int i = 0; i < 3; i++) {
+      float u = ease(seg(10 + i * 1.2f, 12 + i * 1.2f));
+      if (u <= 0) continue;
+      float s = 0.3f + i * 0.2f, side = i & 1 ? 1 : -1;
+      float sx = FX + 0.9f * fsin(s * 2.5f + tt * 0.8f) * s * grow, sy = GROUND - 13 * grow * s;
+      float lx = sx + side * 3.6f * u, ly = sy - 1.8f * u + 0.3f * fsin(tt + i);
+      aaLine(sx, sy, lx, ly, 0.3f, 0.95f * u, scale(0x3AA032, L, L, L));
+      aaLine(lx, ly, lx + side * 0.9f * u, ly - 0.6f * u, 0.9f * u, 0.15f, scale(0x3AA032, L, L, L));
+    }
+  }
+  // The bud swells and opens into a big pink flower; at sunset the petals fall.
+  float open = ease(seg(14, 16.5f));
+  if (grow > 0.9f && open < 0.2f) aaDisc(fx, fy, 1.3f, scale(0x48A838, L, L, L));
+  if (open > 0) {
+    for (int i = 0; i < 10; i++) {
+      float a = i * PI / 5 + 0.1f * fsin(tt * 0.9f), len = 3.8f * open;
+      float x0 = fx, y0 = fy, x1 = fx + len * fcos(a), y1 = fy + len * fsin(a), k = 1;
+      float fall = t - (23.5f + i * 0.45f);
+      if (fall > 0) {  // drifting down, swaying, then fading on the ground
+        float dy = min(GROUND - 1 - y1, fall * 4);
+        x0 += dy * 0.2f + 1.5f * fsin(fall * 3 + i), x1 += dy * 0.2f + 1.5f * fsin(fall * 3 + i) - (x1 - fx) * 0.5f;
+        y0 = y1 + dy - 1, y1 += dy;
+        k = 1 - seg(29 + i * 0.1f, 31);
+      }
+      uint32_t pc = scale(i & 1 ? 0xFF4A98 : 0xF03080, L, L, L);
+      aaLine(x0, y0, x1, y1, 0.9f * open, 1.15f * open, pc, k);
+      if (fall <= 0) aaLine((x0 + x1 * 2) / 3, (y0 + y1 * 2) / 3, x1, y1, 0.5f, 0.6f * open, scale(0xFFA0C8, L, L, L), 0.7f);
+    }
+    if (t < 27.5f) {
+      aaDisc(fx, fy, 1.7f * open, scale(0xFFC020, L, L, L));
+      blendPx(fx - 0.5f, fy - 0.5f, scale(0xB06010, L, L, L), 0.7f), blendPx(fx + 0.5f, fy, scale(0xB06010, L, L, L), 0.6f);
+    }
+  }
+  // A bee buzzes in, lands on the flower, shows a little heart, and leaves.
+  if (t > 16.5f && t < 23) {
+    float a = ease(seg(16.5f, 18.6f)), b = ease(seg(20.8f, 23));
+    float bx = lerpf(-3, fx + 1, a) + 0.9f * fsin(t * 3) * (1 - a) + 20 * b;
+    float by = lerpf(9, fy - 2.2f, a) + 2.5f * fsin(t * 4) * (1 - a) - 12 * b + 0.3f * fsin(t * 9);
+    bool wing = (int)(tt * 24) & 1;
+    aaDisc(bx - 0.4f, by - 1.1f, 0.8f, wing ? 0xE0E8FF : 0x9098C0, 0.8f);
+    aaDisc(bx, by, 1.1f, 0xFFD020);
+    blendPx(bx, by, 0x201000, 0.8f), blendPx(bx - 1, by, 0x201000, 0.6f);
+    blendPx(bx + 1, by, 0x101010, 0.9f);
+    if (t > 19 && t < 20.6f) {  // a little heart
+      float hy = fy - 7 - (t - 19) * 1.5f, hx = fx + 3, k = 1 - seg(20.1f, 20.6f);
+      aaDisc(hx - 0.8f, hy, 0.9f, 0xFF2050, k), aaDisc(hx + 0.8f, hy, 0.9f, 0xFF2050, k);
+      aaLine(hx - 1.4f, hy + 0.4f, hx, hy + 2, 0.4f, 0.3f, 0xFF2050, k), aaLine(hx + 1.4f, hy + 0.4f, hx, hy + 2, 0.4f, 0.3f, 0xFF2050, k);
+    }
+  }
+  // A blue butterfly flutters across.
+  if (t > 17 && t < 26) {
+    float p = seg(17, 26), bx = lerpf(35, -4, p), by = 12 + 4 * fsin(p * 9) + 1.2f * fsin(tt * 3);
+    float f = 0.25f + 0.75f * fabsf(fsin(tt * 9));
+    aaLine(bx, by, bx - 1.8f * f, by - 1.6f, 0.3f, 0.9f * f + 0.2f, 0x3A70FF);
+    aaLine(bx, by, bx + 1.8f * f, by - 1.6f, 0.3f, 0.9f * f + 0.2f, 0x3A70FF);
+    aaLine(bx, by, bx - 1.2f * f, by + 1.1f, 0.3f, 0.6f * f + 0.15f, 0x7AA8FF);
+    aaLine(bx, by, bx + 1.2f * f, by + 1.1f, 0.3f, 0.6f * f + 0.15f, 0x7AA8FF);
+    aaLine(bx, by - 1, bx, by + 1, 0.3f, 0.3f, 0x202020);
+  }
+  // Fireflies come out at dusk.
+  for (int i = 0; i < 6 && dusk > 0; i++) {
+    float v = dusk * max(0.0f, fsin(tt * (1.1f + i * 0.3f) + i * 2));
+    float x = 16 + 13 * fsin(tt * 0.13f + i * 1.9f), y = 19 + 3 * fsin(tt * 0.31f + i * 2.7f);
+    softGlow(x * 0.5f, y * 0.5f, 1.4f, 0x806010, v);
+    addAA(x - 0.5f, y - 0.5f, scale(0xFFE070, 255 * v, 255 * v, 255 * v));
+  }
+  storyFade(LEN);
+}
+
+// ---- Day and night: a full day over a valley with a pond. The sun crosses
+// the sky as clouds drift by and birds fly over; a windmill turns on the far
+// hill and smoke curls from the cottage chimney. Sunset paints everything
+// orange, then the windows light up, stars, the Milky Way and the moon come
+// out, fireflies dance by the pond, a shooting star falls, and dawn returns.
+// The pond reflects the whole sky.
+void fxDay32() {
+  const float LEN = 40, POND = 26;
+  storyStart(LEN);
+  float t = storyT, tt = tsec;
+  static const struct { float t; uint32_t top, low; } KEYS[] = {
+    {0, 0x2A2A70, 0xF08050}, {3, 0x2468D0, 0x9ACCF0}, {15, 0x2468D0, 0x9ACCF0}, {18, 0x3A2A80, 0xFF7A30},
+    {20.5f, 0x0A0C30, 0x3A2050}, {23, 0x02040E, 0x0A1430}, {35.5f, 0x02040E, 0x0A1430}, {38, 0x1A1A50, 0x904050},
+    {40, 0x2A2A70, 0xF08050},
+  };
+  int k = 0;
+  while (k < 7 && t >= KEYS[k + 1].t) k++;
+  float f = (t - KEYS[k].t) / (KEYS[k + 1].t - KEYS[k].t);
+  uint32_t top = lerpColor(KEYS[k].top, KEYS[k + 1].top, f), low = lerpColor(KEYS[k].low, KEYS[k + 1].low, f);
+  for (int y = 0; y < POND; y++) {
+    uint32_t c = lerpColor(top, low, sqf(y / (POND - 1.0f)));
+    for (int x = 0; x < W; x++) fb[y][x] = c;
+  }
+  float night = seg(20, 23) * (1 - seg(35, 38));
+  float glowSet = seg(15.5f, 18) * (1 - seg(19, 21.5f)) + seg(36, 38.5f) * (1 - seg(39, 40));  // sunset / sunrise tint
+  float light = t < 18 ? 0.55f + 0.45f * seg(0, 3) : 1 - 0.85f * seg(18, 22);
+  if (t > 35) light = 0.15f + 0.4f * seg(35, 40);
+  // The Milky Way and stars.
+  if (night > 0) {
+    for (int y = 0; y < 18; y++)
+      for (int x = 0; x < W; x++) {
+        float d = fabsf(x * 0.6f - y + 4) / 4;  // a band across the sky
+        if (d > 1) continue;
+        float n = vnoise(x * 0.5f, y * 0.5f + 40);
+        fbAdd(x, y, scale(0x283048, 255 * night * (1 - d) * n, 255 * night * (1 - d) * n, 255 * night * (1 - d) * n));
+      }
+    for (int i = 0; i < 40; i++) {
+      float v = night * (0.35f + 0.65f * fabsf(fsin(tt * (0.6f + fwHash(i + 900)) + i)));
+      int x = fwHash(i + 910) * 32, y = fwHash(i + 930) * 20;
+      blendPx(x, y, i % 7 ? 0xE0E8FF : 0xFFE0B0, v * (i % 5 ? 0.6f : 1));
+    }
+    // A shooting star.
+    if (t > 28 && t < 29.2f) {
+      float p = (t - 28) / 1.2f;
+      for (int i = 0; i < 7; i++) {
+        float q = p - i * 0.025f;
+        if (q < 0) continue;
+        addAA(26 - q * 20, 2 + q * 8, scale(0xFFFFFF, 255 - i * 34, 255 - i * 34, 255 - i * 34));
+      }
+    }
+  }
+  // The sun's arc by day, the moon's by night.
+  if (t < 19.5f) {
+    float p = t / 19, sx = lerpf(-2, 34, p), sy = 24 - 20 * fsin(PI * p);
+    uint32_t sc = lerpColor(0xFF6010, 0xFFF0A0, min(1.0f, fsin(PI * p) * 2.2f));
+    softGlow(sx * 0.5f, sy * 0.5f, 6, lerpColor(0x903008, 0x705828, min(1.0f, fsin(PI * p) * 2)), 1);
+    aaDisc(sx, sy, 2.6f, sc);
+  }
+  if (t > 19 && t < 39) {
+    float p = (t - 19) / 20, mx = lerpf(-2, 34, p), my = 24 - 19 * fsin(PI * p);
+    softGlow(mx * 0.5f, my * 0.5f, 4, 0x202838, 1);
+    aaDisc(mx, my, 2.3f, 0xE8E4CC);
+    blendPx(mx - 1, my - 1, 0xB0AC98, 0.7f), blendPx(mx + 0.5f, my + 0.6f, 0xB8B4A0, 0.6f), blendPx(mx - 0.8f, my + 0.8f, 0xC0BCA8, 0.5f);
+  }
+  // Clouds drift across, white by day, pink at sunset, gone at night.
+  float cloudK = 1 - night * 0.9f;
+  for (int i = 0; i < 3; i++) {
+    float cx = fmodf(tt * (0.5f + i * 0.2f) + i * 19, 54) - 11, cy = 3.5f + i * 3.2f;
+    uint32_t lit = lerpColor(0xF8F8FF, 0xFFB088, glowSet), sh = lerpColor(0xB8C4D8, 0xC06878, glowSet);
+    lit = lerpColor(lit, 0x303648, night), sh = lerpColor(sh, 0x181C2C, night);
+    puffCloud(cx, cy, 0.95f + 0.3f * (i & 1), lit, sh, cloudK);
+  }
+  // Birds fly over in a V during the day.
+  if (t > 4 && t < 11) {
+    float p = seg(4, 11), bx = lerpf(-6, 40, p), by = 9 - 2 * p;
+    static const float V[5][2] = {{0, 0}, {-2.5f, -1.5f}, {-2.5f, 1.5f}, {-5, -3}, {-5, 3}};
+    for (int i = 0; i < 5; i++) flyBird(bx + V[i][0], by + V[i][1] * 0.7f, 0.7f, tt * 12 + i, 0x283040);
+  }
+  // Landscape colours follow the light, warmer at sunset.
+  auto lit = [&](uint32_t c) {
+    c = lerpColor(c, 0xFF8040, glowSet * 0.3f);
+    return lerpColor(0x050814, c, light);
+  };
+  // The far hill, with a windmill.
+  for (int x = 0; x < W; x++) {
+    float hy = 17 + 2.2f * fsin(x * 0.18f + 0.5f) + 0.6f * fsin(x * 0.6f);
+    for (int y = (int)hy; y < POND; y++) blendPx(x, y, lit(0x4A8A70), clamp01(y + 1 - hy));
+  }
+  {
+    float wx = 24.5f, wy = 12.5f;
+    aaLine(wx, 17.5f, wx, wy, 0.9f, 0.5f, lit(0xD8D0C0));
+    for (int i = 0; i < 4; i++) {
+      float a = tt * 1.2f + i * PI / 2;
+      aaLine(wx, wy, wx + 4.2f * fcos(a), wy + 4.2f * fsin(a), 0.25f, 0.55f, lit(0xF0ECE0));
+    }
+    aaDisc(wx, wy, 0.5f, lit(0x605040));
+  }
+  // The near hill with a cottage and a tree.
+  for (int x = 0; x < W; x++) {
+    float hy = 21 + 1.5f * fsin(x * 0.25f + 2.5f);
+    for (int y = (int)hy; y < POND; y++) {
+      uint32_t c = fwHash(x * 5 + y * 11 + 950) > 0.8f ? 0x4AA040 : 0x3A8A34;
+      blendPx(x, y, lit(c), clamp01(y + 1 - hy));
+    }
+  }
+  // The cottage: walls, roof, door, chimney, and windows that glow at night.
+  for (int y = 17; y < 23; y++)
+    for (int x = 6; x < 13; x++) setPx(x, y, lit(x == 6 ? 0xC8B090 : 0xE8D4B0));
+  for (int y = 13; y < 17; y++)
+    for (int x = 5 + (16 - y); x < 14 - (16 - y); x++) setPx(x, y, lit(y == 16 ? 0x902818 : 0xB83A24));
+  for (int y = 12; y < 15; y++) setPx(11, y, lit(0x6A5048));
+  setPx(9, 21, lit(0x5A3418)), setPx(9, 22, lit(0x5A3418)), setPx(9, 20, lit(0x6A4420));
+  float win = seg(18.5f, 20.5f) * (1 - seg(37, 39));
+  for (int i = 0; i < 2; i++) {
+    int wx = i ? 11 : 7;
+    for (int y = 18; y < 20; y++) setPx(wx, y, lerpColor(lit(0x3A5070), 0xFFC050, win));
+    if (win > 0) softGlow((wx + 0.5f) * 0.5f, 9.5f, 2.2f, 0x603808, win);
+  }
+  // Smoke curls up from the chimney.
+  for (int i = 0; i < 6; i++) {
+    float a = pmod(tt * 0.5f + i / 6.0f, 1);
+    float sx = 11.5f + a * 5 + 0.8f * fsin(a * 7 + tt), sy = 11.5f - a * 9;
+    aaDisc(sx, sy, 0.5f + a * 1.3f, lerpColor(0xC8C8D0, 0x505868, night), (1 - a) * 0.5f);
+  }
+  // A tree that sways a little.
+  float sway = 0.4f * fsin(tt * 0.8f);
+  aaLine(18.5f, 24, 18.5f + sway * 0.3f, 18, 0.8f, 0.5f, lit(0x5A3A20));
+  aaDisc(18.5f + sway, 16, 2.8f, lit(0x2A7A2C));
+  aaDisc(17 + sway, 17.2f, 2, lit(0x2A7A2C));
+  aaDisc(20 + sway, 17, 2, lit(0x2A7A2C));
+  aaDisc(18 + sway, 15, 1.6f, lit(0x48A040));
+  // The pond mirrors the sky's colours, with ripples and a shimmering
+  // path of light under the sun or the moon.
+  float bodyX = t < 19.5f ? lerpf(-2, 34, t / 19) : lerpf(-2, 34, (t - 19) / 20);
+  float bodyUp = t < 19.5f ? fsin(PI * t / 19) : t < 39 ? fsin(PI * (t - 19) / 20) : 0;
+  uint32_t path = t < 19.5f ? lerpColor(0xFF8030, 0xFFF0B0, min(1.0f, bodyUp * 2)) : 0xC8C8B0;
+  for (int y = POND; y < H; y++) {
+    float d = (y - POND) / (H - POND - 1.0f);
+    uint32_t c = lerpColor(lerpColor(low, top, d * 0.8f), 0x081828, 0.3f + 0.25f * d);
+    for (int x = 0; x < W; x++) {
+      float rip = fsin(y * 2.1f + tt * 1.6f + x * 0.35f) * fsin(x * 0.9f - tt * 1.1f + y);
+      uint32_t p = rip > 0.55f ? lerpColor(c, low, 0.5f) : rip < -0.6f ? lerpColor(c, 0x000000, 0.25f) : c;
+      float sp = clamp01(1 - fabsf(x + 0.5f - bodyX - 0.6f * fsin(y * 1.9f + tt * 3)) / 1.6f) * clamp01(bodyUp * 3);
+      if (sp > 0 && rip > -0.3f) p = lerpColor(p, path, sp * (0.75f - 0.3f * d));
+      fb[y][x] = p;
+    }
+  }
+  for (int x = 0; x < W; x++) blendPx(x, POND, lit(0x5A7A50), 0.6f);  // the bank
+  // Fireflies by the pond at night.
+  for (int i = 0; i < 5 && night > 0; i++) {
+    float v = night * max(0.0f, fsin(tt * (1.2f + i * 0.35f) + i * 2));
+    float x = 16 + 14 * fsin(tt * 0.11f + i * 1.7f), y = 23 + 1.5f * fsin(tt * 0.4f + i * 2.3f);
+    softGlow(x * 0.5f, y * 0.5f, 1.3f, 0x705008, v);
+    addAA(x - 0.5f, y - 0.5f, scale(0xFFD860, 255 * v, 255 * v, 255 * v));
+  }
+}

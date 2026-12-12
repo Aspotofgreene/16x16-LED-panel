@@ -1707,7 +1707,7 @@ bool fxHiRes(uint8_t e) {
     case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
     case FX_SANDGARDEN: case FX_HOURGLASS: case FX_BREATHEGUIDE:
     case FX_HALLOWEEN: case FX_SNOW: case FX_HEARTS: case FX_NEWYEAR: case FX_BIRTHDAY: case FX_ANNIVERSARY:
-    case FX_DREAM: case FX_VOLCANO: case FX_ROCKET: case FX_FISH:
+    case FX_DREAM: case FX_VOLCANO: case FX_ROCKET: case FX_FISH: case FX_GARDEN: case FX_DAY:
       return true;
     default: return false;
   }
