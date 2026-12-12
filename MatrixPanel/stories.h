@@ -292,24 +292,29 @@ void fxRocket32() {
   static const Ink OPEN[] = {{'R', 0xE01818}, {'r', 0x901010}, {'W', 0xE0E0E8}, {'S', 0x8888A0}, {'G', 0x606070},
                              {'B', 0x080808}, {'L', 0x181818}, {'N', 0x505060}, {0, 0}};
   drawPix(ROCKET32, 17, rx, ryi, t > 19 ? OPEN : RKT);
-  // An astronaut hops out and plants a flag.
+  // An astronaut hops out and plants a Canadian flag: red, white, red, with
+  // a red maple leaf in the middle, rippling as it flies.
   if (t > 19.5f) {
-    float ax = lerpf(19, 22.5f, ease(seg(19.5f, 20.7f)));
-    if (t > 21.8f) ax = 22.5f + 0.6f * fsin((t - 21.8f) * 2);
-    float hop = fabsf(fsin(t * 4)) * 3;
-    int ay = roundf(moonTop - 6 - hop);
+    float pole = ease(seg(20.7f, 21.6f)) * 15;
+    int fy = (int)ceilf(moonTop + 0.008f * 36) - 1;  // the ground at the pole (x 22)
+    for (int i = 0; i < roundf(pole); i++) setPx(22, fy - i, i == 14 ? 0xE0E0E0 : 0xA0A0A0);
+    if (pole > 14.5f) {
+      static const char *const LEAF[] = {"..R..", "R.R.R", "RRRRR", ".RRR.", "..R.."};
+      for (int y = 0; y < 5; y++)
+        for (int x = 0; x < 9; x++) {
+          float w = t * 4 - x * 0.7f;
+          int wy = fy - 14 + y + (int)roundf(0.9f * fsin(w) * x / 8);
+          bool red = x < 2 || x > 6 || LEAF[y][x - 2] == 'R';
+          uint8_t sh = 205 + 50 * fsin(w + 1.2f);  // folds catch the light
+          setPx(23 + x, wy, scale(red ? 0xF01020 : 0xFFFFFF, sh, sh, sh));
+        }
+    }
+    float ax = lerpf(19, 25, ease(seg(19.5f, 20.7f)));
+    if (t > 21.8f) ax = 25 + 0.6f * fsin((t - 21.8f) * 2);
+    float hop = fabsf(fsin(t * 4)) * 3, mid = roundf(ax) + 1.5f - 16;
+    int ay = (int)roundf(ceilf(moonTop + 0.008f * mid * mid) - 6 - hop);
     static const Ink SUIT[] = {{'H', 0xF0F0F0}, {'V', 0xD09020}, {'B', 0xA0A0A8}, {0, 0}};
     drawPix(SPACEMAN, 6, roundf(ax), ay, SUIT);
-    float pole = ease(seg(20.7f, 21.6f)) * 9;
-    int fy = roundf(moonTop) - 1;
-    for (int i = 0; i < roundf(pole); i++) setPx(27, fy - i, 0xA0A0A0);
-    if (pole > 8.5f)
-      for (int y = 0; y < 4; y++)
-        for (int x = 0; x < 4; x++) {
-          int wy = fy - 8 + y + (int)(1.2f * fsin(t * 4 - x * 0.9f) * x / 4 + 0.5f);
-          uint32_t c = x < 2 && y < 2 ? 0x2040FF : (y % 2 ? 0xFFFFFF : 0xFF1020);
-          setPx(28 + x, wy, c);
-        }
   }
   storyFade(LEN);
 }
@@ -392,8 +397,9 @@ void fxRocket() {
     float pole = ease(seg(20.7f, 21.6f)) * 4;
     for (int i = 1; i <= roundf(pole); i++) setPx(12, moonTop - i, 0x808080);
     if (pole > 3.5f) {
-      setPx(13, moonTop - 4, 0xFF0000), setPx(14, moonTop - 4, 0xFFFFFF);
-      setPx(13, moonTop - 3, 0xFFFFFF), setPx(14, moonTop - 3, 0x2040FF);
+      // A tiny Canadian flag: red, a white middle with a red leaf dot, red.
+      setPx(13, moonTop - 4, 0xFF0000), setPx(14, moonTop - 4, 0xFFFFFF), setPx(15, moonTop - 4, 0xFF0000);
+      setPx(13, moonTop - 3, 0xFF0000), setPx(14, moonTop - 3, 0xFF4040), setPx(15, moonTop - 3, 0xFF0000);
     }
   }
   storyFade(LEN);
@@ -409,7 +415,9 @@ const char *const SCHOOL[] = {
   "O....OOOOO...", "OO.OOOOOOOOO.", ".OOOOOOOOEOOO", ".OOOOOOOOOOOO", "OO.OOOOOOOOO.", "O....OOOOO...",
 };
 
+void fxFish32();  // the planted fish tank, in calm.h
 void fxFish() {
+  if (S > 1) return fxFish32();
   const float LEN = 21;
   static float bub[5][2];
   if (storyStart(LEN))

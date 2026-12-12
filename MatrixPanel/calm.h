@@ -2271,3 +2271,341 @@ void fxBreathe() {
   }
   gammaAll();
 }
+
+// ---- Fish tank (four panels): a planted aquarium -------------------------
+// A school of neon tetras, a goldfish, an angelfish, a blue gourami, two
+// guppies and a clown loach on the sand, each swimming at its own pace and
+// turning around smoothly. Light rays and ripples from above, caustics on
+// the sand, swaying plants, driftwood, a rock and a bubbler. Positions are
+// in canvas pixels (pixel i spans i..i+1).
+// Per kind: length, height, tail share, dorsal fin, anal fin, speed, forked tail.
+static const float TANK_KIND[6][7] = {
+  {5, 1.8f, 0.3f, 0.35f, 0.25f, 5, 1},         // neon tetra
+  {9.5f, 4.6f, 0.42f, 1.3f, 0.7f, 3.2f, 1},     // goldfish
+  {7, 4.4f, 0.28f, 3.4f, 3.4f, 2.2f, 0},        // angelfish
+  {10.5f, 4.4f, 0.27f, 0.9f, 1.1f, 2.6f, 0},    // blue gourami
+  {4.6f, 1.6f, 0.42f, 0.5f, 0.2f, 4.5f, 0},     // guppy
+  {8.5f, 2.6f, 0.26f, 0.7f, 0.35f, 3, 1},       // clown loach
+};
+inline float tankSand(float x) { return 26.6f + 0.9f * fsin(x * 0.31f) + 0.5f * fsin(x * 0.77f + 1); }
+// Quick blend of a toward b by k/256.
+inline uint32_t mix8(uint32_t a, uint32_t b, int k) {
+  if (k <= 0) return a;
+  if (k >= 256) return b;
+  return ((((a & 0xFF00FF) * (256 - k) + (b & 0xFF00FF) * k) >> 8) & 0xFF00FF) |
+         ((((a & 0xFF00) * (256 - k) + (b & 0xFF00) * k) >> 8) & 0xFF00);
+}
+inline uint32_t tankWater(float y) { return lerpColor(0x22909C, 0x0A3E4A, clamp01(y / 30)); }
+
+struct TankFish {
+  float x, y, tx, ty, face, ph, ox, oy, rest;
+  uint8_t kind, depth;
+  bool follow;
+  void aim();
+  void swim(float dt);
+  float halfH(float b);
+  void span(float u, float beat, float *s);
+  uint32_t paint(float b, float vn, bool fin, float t);
+  void draw(float t);
+};
+
+void TankFish::aim() {
+  float L = TANK_KIND[kind][0];
+  tx = rnd(1.5f + L * 0.5f, 30.5f - L * 0.5f);
+  ty = kind == 5 ? rnd(23.6f, 24.8f) : kind == 0 ? rnd(6, 17) : kind == 2 ? rnd(8, 17) : rnd(4, 20);
+  rest = random(10) < 3 ? rnd(0.6f, 2.5f) : 0;  // sometimes it hovers a while
+}
+
+void TankFish::swim(float dt) {
+  float v = TANK_KIND[kind][5] * (follow ? 1.35f : 1);
+  float dx = tx - x;
+  float want = fabsf(dx) > 0.8f ? (dx > 0 ? 1 : -1) : (face >= 0 ? 1 : -1);
+  face += constrain(want - face, -2.2f * dt, 2.2f * dt);  // a turn takes about a second
+  if (rest > 0) rest -= dt;
+  float go = rest > 0 ? 0.04f : clamp01(fabsf(dx) / 3 + 0.15f);
+  x += face * v * go * dt;  // forward only as fast as it faces the way it is going
+  y += constrain(ty - y, -v * 0.3f * dt, v * 0.3f * dt);
+  ph += dt * (4 + 8 * go);
+  if (!follow && ((fabsf(dx) < 1 && fabsf(ty - y) < 0.8f && rest <= 0) || random(1000) < dt * 60)) aim();
+}
+
+// Half the body's height at b (0 where the tail joins, 1 at the nose).
+float TankFish::halfH(float b) {
+  float h = b > 0.58f ? sqrtf(max(0.0f, 1 - sqf((b - 0.58f) / 0.42f)))
+                      : 0.22f + 0.78f * sqrtf(max(0.0f, 1 - sqf((0.58f - b) / 0.58f)));
+  return h * TANK_KIND[kind][1] * 0.5f;
+}
+
+// The fish's outline along one vertical line at u (-1 tail tip .. 1 nose), as
+// spans of v (pixels down): body, fin, and the gap of a forked tail.
+void TankFish::span(float u, float beat, float *s) {
+  const float *K = TANK_KIND[kind];
+  float Hh = K[1] * 0.5f, bs = -1 + 2 * K[2];
+  s[0] = s[1] = s[2] = s[3] = s[4] = 0;
+  if (u > 1 || u < -1.4f) return;
+  if (u >= bs) {
+    float b = (u - bs) / (1 - bs), h = halfH(b);
+    s[0] = -h, s[1] = h * 1.08f, s[2] = -h, s[3] = h * 1.08f;
+    float lo = kind == 2 ? 0.02f : 0.18f, hi = kind == 2 ? 0.72f : 0.66f;
+    if (b > lo && b < hi) s[2] -= K[3] * fsin(PI * (b - lo) / (hi - lo));  // dorsal fin
+    lo = kind == 2 ? 0.02f : 0.12f, hi = kind == 2 ? 0.6f : 0.48f;
+    if (b > lo && b < hi) s[3] += K[4] * fsin(PI * (b - lo) / (hi - lo));  // anal fin
+    return;
+  }
+  float tt = (bs - u) / ((bs + 1) * beat);  // 0 at the body, 1 at the tip
+  if (tt > 1) return;
+  float fh = Hh * (0.25f + (kind == 1 || kind == 4 ? 1.35f : 0.95f) * tt);
+  if (tt < 0.12f) s[0] = -fh, s[1] = fh;
+  else s[2] = -fh, s[3] = fh, s[4] = K[6] > 0 && tt > 0.55f ? Hh * (tt - 0.55f) * 1.6f : 0;  // forked tail
+}
+
+uint32_t TankFish::paint(float b, float vn, bool fin, float t) {
+  float k = (vn + 1) * 0.5f;  // 0 back .. 1 belly
+  switch (kind) {
+    case 0:  // neon tetra: dark back, electric blue stripe, red rear belly
+      if (fin) return 0x6A7E8C;
+      if (vn < -0.45f) return 0x324454;
+      if (vn < 0.15f) return b > 0 ? 0x20D8FF : 0x1C7898;
+      return b < 0.55f ? 0xF01430 : 0xC8D0D8;
+    case 1:  // goldfish
+      if (fin) return 0xFF8228;
+      return lerpColor(0xE04A04, 0xFFC050, k * k);
+    case 2: {  // angelfish: silver with black bars running into the fins
+      static const float BAR[3] = {0.8f, 0.48f, 0.15f};
+      for (float c : BAR)
+        if (fabsf(b - c) < (fin ? 0.06f : 0.07f)) return 0x141414;
+      return fin ? 0xB8B8A8 : lerpColor(0xA8A898, 0xF4F4E8, k);
+    }
+    case 3: {  // blue gourami, with a dark spot and a shimmer
+      if (fin) return 0x3466B0;
+      if (fabsf(b - 0.38f) < 0.08f && fabsf(vn) < 0.35f) return 0x10284A;
+      uint32_t c = lerpColor(0x1C4CA0, 0x88C0EC, k);
+      return lerpColor(c, 0x58D0F0, 0.3f * (0.5f + 0.5f * fsin(b * 9 + t * 1.5f)));
+    }
+    case 4:  // guppy: plain body, big bright tail
+      if (fin) return b < 0 ? (ox > 0 ? 0xFF2868 : 0x2890FF) : 0x9098A8;
+      return lerpColor(0x8890A0, 0xD8DCE4, k);
+    default: {  // clown loach: orange with three black bands, red fins
+      if (fin) return 0xE82814;
+      static const float BAND[3] = {0.82f, 0.5f, 0.16f};
+      for (float c : BAND)
+        if (fabsf(b - c) < 0.08f + 0.02f * vn) return 0x181008;
+      return lerpColor(0xE86A08, 0xFFC040, k);
+    }
+  }
+}
+
+void TankFish::draw(float t) {
+  const float *K = TANK_KIND[kind];
+  float L = K[0], Hh = K[1] * 0.5f, bs = -1 + 2 * K[2];
+  float sx = max(0.2f, fabsf(face)) * L * 0.5f;  // narrower while it turns toward us
+  float dir = face >= 0 ? 1 : -1, beat = 0.8f + 0.2f * fsin(ph), cy = y + 0.25f * fsin(ph * 0.5f);
+  float hz = depth == 0 ? 0.45f : depth == 1 ? 0.12f : 0;  // farther fish fade into the water
+  float finA = kind == 2 || kind == 4 ? 0.8f : 0.55f;
+  uint32_t water = tankWater(cy);
+  int x0 = floorf(x - sx - 1), x1 = ceilf(x + sx + 1);
+  int y0 = floorf(cy - Hh - K[3] - 1), y1 = ceilf(cy + Hh * 1.1f + K[4] + 1);
+  int HZ = hz * 256;
+  for (int px = max(0, x0); px <= min(W - 1, x1); px++) {
+    float col[3][5], lo = 99, hi = -99;
+    for (int i = 0; i < 3; i++) {
+      float *sp = col[i];
+      span((px + (i + 0.5f) / 3 - x) / sx * dir, beat, sp);
+      if (sp[0] != sp[1]) lo = min(lo, sp[0]), hi = max(hi, sp[1]);
+      if (sp[2] != sp[3]) lo = min(lo, sp[2]), hi = max(hi, sp[3]);
+    }
+    if (lo > hi) continue;
+    // Colour is worked out at the middle of each pixel.
+    float u = (px + 0.5f - x) / sx * dir, b = (u - bs) / (1 - bs), ih = 1 / (halfH(constrain(b, 0.0f, 1.0f)) + 0.01f);
+    for (int py = max(0, (int)floorf(cy + lo)); py <= min(H - 1, (int)floorf(cy + hi)); py++) {
+      int body = 0, fin = 0;
+      for (int i = 0; i < 3; i++) {
+        float *sp = col[i];
+        for (int j = 0; j < 3; j++) {
+          float v = py + (j + 0.5f) / 3 - cy;
+          if (v > sp[0] && v < sp[1]) body++;
+          else if (v > sp[2] && v < sp[3] && fabsf(v) >= sp[4]) fin++;
+        }
+      }
+      if (!body && !fin) continue;
+      float vn = constrain((py + 0.5f - cy) * ih, -1.0f, 1.0f);
+      float wb = body, wf = fin * finA;
+      uint32_t c = body ? paint(b, vn, false, t) : paint(b, vn, true, t);
+      if (body && fin) c = mix8(c, paint(b, vn, true, t), 256 * wf / (wb + wf));
+      fb[py][px] = mix8(fb[py][px], mix8(c, water, HZ), (wb + wf) * 28.45f);
+    }
+  }
+  if (L >= 6 && fabsf(face) > 0.45f) {  // the eye
+    float eb = 0.84f, eu = bs + (1 - bs) * eb;
+    blendPx(floorf(x + dir * eu * sx), floorf(cy - halfH(eb) * 0.3f), 0x060606, 0.9f * (1 - hz));
+  }
+}
+
+void fxFish32() {
+  static TankFish fish[12];
+  static const uint8_t KIND[12] = {0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 4, 5}, DEPTH[12] = {1, 1, 1, 1, 1, 1, 2, 1, 0, 2, 0, 2};
+  static float bub[12][3];
+  storyStart(40);  // the tank just carries on; the clock only tells autoplay when it may move on
+  if (fxFresh) {
+    for (int i = 0; i < 12; i++) {
+      TankFish &f = fish[i];
+      f.kind = KIND[i], f.depth = DEPTH[i], f.follow = KIND[i] == 0 && i > 0;
+      f.ox = i == 0 ? 0 : rnd(-4.5f, 4.5f), f.oy = i == 0 ? 0 : rnd(-2.5f, 2.5f);
+      if (KIND[i] == 4) f.ox = i == 9 ? 1 : -1;  // guppy tail colour
+      f.aim();
+      f.x = rnd(6, 26), f.y = f.ty, f.face = random(2) ? 1 : -1, f.ph = rnd(0, 6), f.rest = 0;
+    }
+    for (auto &b : bub) b[0] = rnd(2, 26), b[1] = rnd(0, 6.3f), b[2] = random(3);
+  }
+  float dt = sdt(), t = tsec;
+  for (int i = 0; i < 12; i++) {
+    TankFish &f = fish[i];
+    if (f.follow) {  // the neons keep together, each a little loose
+      f.tx = constrain(fish[0].x + f.ox + 1.5f * fsin(t * 0.4f + i), 3.0f, 29.0f);
+      f.ty = constrain(fish[0].y + f.oy + 0.8f * fsin(t * 0.5f + i * 2), 3.0f, 21.0f);
+    }
+    f.swim(dt);
+  }
+
+  // Scenery that never moves, worked out once: the sand and gravel, and a
+  // layer with the rock and the driftwood (colour and coverage).
+  static uint32_t sandC[8][32], propC[12][32];
+  static uint8_t sandA[8][32], propA[12][32], sandK[8][32];  // rows 24..31 and 20..31
+  static uint8_t frameNo;
+  frameNo++;
+  if (fxFresh) {
+    for (int y = 24; y < H; y++)
+      for (int x = 0; x < W; x++) {
+        float top = tankSand(x + 0.5f), d = y + 0.5f - top;
+        uint32_t c = lerpColor(0xC8A87C, 0x7A6248, clamp01(d / 5));
+        float hsh = fwHash(x * 53 + y * 97 + 700);
+        if (hsh > 0.86f) c = lerpColor(c, 0x5A4A3A, 0.5f);
+        else if (hsh < 0.08f) c = lerpColor(c, 0xF0E0C0, 0.45f);
+        else if (hsh < 0.11f) c = lerpColor(c, 0x8A5A40, 0.5f);
+        sandC[y - 24][x] = c, sandA[y - 24][x] = 255 * clamp01(y + 1 - top);
+      }
+    memset(propA, 0, sizeof(propA));
+    // The driftwood: each piece drawn in white on black to measure its coverage.
+    static const float WOOD[4][7] = {{1.0f, 14.6f, 4.6f, 10.6f, 0.75f, 0.45f, 0}, {4.6f, 10.6f, 6.8f, 8.4f, 0.45f, 0.22f, 1},
+                                     {3.4f, 12.0f, 2.4f, 9.2f, 0.32f, 0.16f, 0}, {1.4f, 14.0f, 4.4f, 10.8f, 0.2f, 0.12f, 2}};
+    static const uint32_t WOODC[3] = {0x5A3A22, 0x6A462A, 0x9A7A58};
+    for (auto &w : WOOD) {
+      fill(0);
+      capsule(w[0], w[1], w[2], w[3], w[4], w[5], 0xFFFFFF, w[6] == 2 ? 0.6f : 1);
+      for (int y = 20; y < H; y++)
+        for (int x = 0; x < W; x++) {
+          int k = fb[y][x] & 255;
+          if (!k) continue;
+          uint8_t &pa = propA[y - 20][x];
+          propC[y - 20][x] = pa ? lerpColor(propC[y - 20][x], WOODC[(int)w[6]], k / 255.0f) : WOODC[(int)w[6]];
+          pa = pa + (255 - pa) * k / 255;
+        }
+    }
+    // A grey rock on the right, lit from above, with a little moss.
+    for (int y = 21; y < H; y++)
+      for (int x = 20; x < W; x++) {
+        float dx = (x + 0.5f - 26) / 5.4f, dy = (y + 0.5f - 27.8f) / 4.6f;
+        float d = sqrtf(dx * dx + dy * dy) + 0.15f * (vnoise(x * 0.6f, y * 0.6f) - 0.5f);
+        if (d >= 1) continue;
+        uint32_t c = lerpColor(0xA8A496, 0x3E3C38, clamp01(dy * 0.7f + 0.45f + dx * 0.25f));
+        if (fwHash(x * 31 + y * 7 + 720) > 0.8f) c = lerpColor(c, 0x2A2824, 0.35f);
+        if (dy < -0.5f && fwHash(x * 13 + y * 29 + 730) > 0.6f) c = lerpColor(c, 0x3A7A30, 0.6f);
+        propC[y - 20][x] = c, propA[y - 20][x] = 255 * clamp01((1 - d) * 5);
+      }
+  }
+  // Water: lighter near the surface, with slow slanting rays of light.
+  float rq[96];
+  for (int n = 0; n < 96; n++) {
+    float q = n * 0.5f;
+    float r = (0.5f + 0.5f * fsin(q * 0.5f + t * 0.35f)) * (0.5f + 0.5f * fsin(q * 0.21f - t * 0.22f + 2));
+    rq[n] = r * r;
+  }
+  uint8_t edge[32];
+  for (int x = 0; x < W; x++) edge[x] = 256 * 0.35f * sqf((x - 15.5f) / 16);  // darker toward the corners
+  for (int y = 0; y < H; y++) {
+    uint32_t wc = tankWater(y);
+    float rowK = clamp01(1 - y / 27.0f) * 0.4f * 256;
+    for (int x = 0; x < W; x++) fb[y][x] = mix8(mix8(wc, 0x9AE8EC, rq[2 * x + y] * rowK), 0x04202A, edge[x]);
+  }
+  // Surface ripples catching the light.
+  for (int x = 0; x < W; x++) {
+    float n = vnoise(x * 0.5f + t * 0.8f, t * 0.6f);
+    blendPx(x, 0, 0xC0F0F4, 0.3f + 0.45f * n);
+    blendPx(x, 1, 0xA0E0E8, 0.2f * n);
+  }
+  // A blade of plant from the sand, drawn row by row with soft sides: base x,
+  // height, lean, sway phase, width, base and tip colours, opacity.
+  auto blade = [&](float bx, float h, float lean, float ph, float w, uint32_t c0, uint32_t c1, float a) {
+    float by = tankSand(bx) + 0.6f, ih = 1 / h;
+    int A = a * 256;
+    for (int y = max(0, (int)(by - h)); y <= min(H - 1, (int)by); y++) {
+      float s = (by - y - 0.5f) * ih;
+      if (s > 1) continue;
+      if (s < 0) s = 0;
+      float xc = bx + lean * s * h + 2.2f * fsin(t * 0.7f + ph - s * 1.6f) * s * s;
+      float hw = w * (1 - 0.6f * s) * 0.5f;
+      if (s > 0.85f) hw *= (1 - s) * 6.67f;  // a pointed tip
+      uint32_t c = mix8(c0, c1, s * 256);
+      for (int x = max(0, (int)floorf(xc - hw - 0.5f)); x <= min(W - 1, (int)(xc + hw + 0.5f)); x++) {
+        float cov = hw + 0.5f - fabsf(x + 0.5f - xc);
+        if (cov > 0) fb[y][x] = mix8(fb[y][x], c, (cov > 1 ? 1 : cov) * A);
+      }
+    }
+  };
+  // Far plants, hazy against the back glass.
+  static const float BACK[][3] = {{9, 17, 0.05f}, {12, 21, -0.04f}, {15.5f, 14, 0.08f}, {19, 19, -0.06f}, {22, 15, 0.03f}};
+  for (int i = 0; i < 5; i++) blade(BACK[i][0], BACK[i][1], BACK[i][2], i * 1.7f, 1.3f, 0x145040, 0x2A7058, 0.55f);
+  // Sand and gravel, with dancing caustic light.
+  for (int y = 24; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      int a = sandA[y - 24][x];
+      if (!a) continue;
+      uint8_t &ck = sandK[y - 24][x];
+      if (((x + y + frameNo) & 1) == 0) {  // half the caustics each frame; they move slowly
+        float n1 = vnoise(x * 0.3f + t * 0.35f, y * 0.6f - t * 0.25f), n2 = vnoise(x * 0.3f - t * 0.2f + 5, y * 0.6f + t * 0.3f + 3);
+        float ca = clamp01(1 - fabsf(n1 - n2) * 5);
+        ck = ca * ca * 90 * clamp01((31 - y) / 6.0f);
+      }
+      uint32_t c = mix8(sandC[y - 24][x], 0xFFF4D0, ck);
+      fb[y][x] = mix8(fb[y][x], c, a + (a >> 7));
+    }
+  for (int i = 0; i < 12; i++)
+    if (fish[i].depth == 0) fish[i].draw(t);
+  for (int y = 20; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      int a = propA[y - 20][x];
+      if (a) fb[y][x] = mix8(fb[y][x], propC[y - 20][x], a + (a >> 7));
+    }
+  // A Java fern growing on the driftwood.
+  for (int i = 0; i < 5; i++) {
+    float a = -2.4f + i * 0.45f + 0.08f * fsin(t * 0.8f + i), r = 2.4f + (i & 1) * 0.8f;
+    capsule(4.4f, 10.4f, 4.4f + r * fcos(a), 10.4f + r * fsin(a), 0.5f, 0.12f, i & 1 ? 0x2E7A30 : 0x24662A);
+  }
+  // Tall grass-like plants in two clumps, and a low carpet along the front.
+  blade(3, 20, 0.04f, 0, 1.2f, 0x1A5A22, 0x58B040, 1);
+  blade(4.6f, 24, -0.03f, 1.1f, 1.3f, 0x1E6426, 0x6CC048, 1);
+  blade(6.2f, 16, 0.07f, 2.3f, 1.1f, 0x1A5A22, 0x50A83C, 1);
+  blade(28.5f, 19, -0.05f, 0.6f, 1.2f, 0x1E6426, 0x62B844, 1);
+  blade(30.2f, 23, -0.02f, 1.9f, 1.3f, 0x1A5A22, 0x58B040, 1);
+  for (int x = 7; x < 20; x += 2) blade(x + fwHash(x + 740), 2 + 1.5f * fwHash(x + 750), 0.1f, x, 0.9f, 0x2A7A28, 0x60C040, 1);
+  for (int i = 0; i < 12; i++)
+    if (fish[i].depth == 1) fish[i].draw(t);
+  // Bubbles from an air stone behind the rock, wobbling and growing as they rise.
+  for (auto &b : bub) {
+    b[0] -= (7 + 2.5f * b[2]) * dt;
+    float rise = 26 - b[0];
+    if (b[0] < 1.2f) b[0] = 26 + rnd(0, 3), b[1] = rnd(0, 6.3f), b[2] = random(3);
+    float bx = 21.5f + 0.7f * fsin(t * 5 + b[1]) + rise * 0.04f, by = b[0];
+    if (by > 25.5f) continue;
+    float sz = 0.5f + rise / 26;
+    uint8_t k = 150 * min(1.0f, sz);
+    addAA(bx - 0.5f, by - 0.5f, scale(0x3C6E78, k, k, k));
+    if (sz > 0.9f) addAA(bx - 0.8f, by - 0.8f, 0x283838);  // a glint on the bigger ones
+  }
+  for (int i = 0; i < 12; i++)
+    if (fish[i].depth == 2) fish[i].draw(t);
+  // Two blades right at the front glass, darker, that fish pass behind.
+  blade(0.8f, 27, 0.03f, 0.4f, 1.4f, 0x0C3A14, 0x2A7A28, 0.95f);
+  blade(31.4f, 25, -0.04f, 2.6f, 1.4f, 0x0C3A14, 0x2A7A28, 0.95f);
+  gammaAll();
+}
