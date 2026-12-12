@@ -108,7 +108,29 @@ void fxFireflies() {
     fbAdd(sx * S, sy * S, scale(0x9098C0, 150 * tw, 150 * tw, 150 * tw));
   }
   softGlow(12.5f, 2.5f, 3.5f, 0x403C30);
-  disc(12.5f, 2.5f, 1.2f, 0xF0E8C0);
+  if (S > 1) {
+    // A round moon: soft-edged disc about 7 px across, measured with 4x4
+    // samples per pixel, a little darker toward the lower left.
+    const float moonX = 12.5f * 2, moonY = 2.6f * 2, moonR = 3.4f;
+    for (int y = (int)(moonY - moonR) - 1; y <= (int)(moonY + moonR) + 1; y++)
+      for (int x = (int)(moonX - moonR) - 1; x <= (int)(moonX + moonR) + 1; x++) {
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        int in = 0;
+        for (int j = 0; j < 4; j++)
+          for (int i = 0; i < 4; i++) {
+            float dx = x + (i + 0.5f) / 4 - moonX, dy = y + (j + 0.5f) / 4 - moonY;
+            in += dx * dx + dy * dy < moonR * moonR;
+          }
+        if (!in) continue;
+        float sx = x + 0.5f - moonX, sy = y + 0.5f - moonY;
+        float shade = clamp01((sy - sx) / (moonR * 2.2f) + 0.25f);
+        uint32_t c = lerpColor(0xFFF6D8, 0xC8BC98, shade);
+        if (fwHash(x * 37 + y * 11 + 660) > 0.82f) c = lerpColor(c, 0xA8A080, 0.5f);  // faint seas
+        blendPx(x, y, c, in / 16.0f);
+      }
+  } else {
+    disc(12.5f, 2.5f, 1.2f, 0xF0E8C0);
+  }
   // Tree line: pines and rounded trees, black against the sky.
   static const float PINE[][3] = {{1, 3, 2.2f}, {4.5f, 5, 1.8f}, {9, 4, 2.4f}, {14.5f, 2.5f, 2.2f}};
   for (int x = 0; x < W; x++) {
