@@ -2298,10 +2298,10 @@ inline uint32_t mix8(uint32_t a, uint32_t b, int k) {
 inline uint32_t tankWater(float y) { return lerpColor(0x167480, 0x05262E, clamp01(y / 30)); }
 
 struct TankFish {
-  float x, y, tx, ty, face, ph, ox, oy, rest;
+  float x, y, ty, face, ph, ox, oy, rest, spd;
   uint8_t kind, depth;
-  bool follow;
-  void aim();
+  bool follow, on;  // on: crossing the tank now; otherwise waiting its turn
+  void enter();
   void swim(float dt);
   float halfH(float b);
   void span(float u, float beat, float *s);
@@ -2309,25 +2309,27 @@ struct TankFish {
   void draw(float t);
 };
 
-void TankFish::aim() {
+// Swims in from one side, straight across at its own pace, and out the other.
+void TankFish::enter() {
   float L = TANK_KIND[kind][0];
-  // Now and then it swims right out of the tank's view, and later comes back.
-  tx = random(10) < 3 ? (random(2) ? -L * 0.8f : W + L * 0.8f) : rnd(1.5f + L * 0.4f, 30.5f - L * 0.4f);
-  ty = kind == 5 ? rnd(23.2f, 24.2f) : kind == 0 ? rnd(5, 18) : kind == 2 ? rnd(8, 17) : rnd(4, 19);
-  rest = random(10) < 3 ? rnd(0.6f, 2.5f) : 0;  // sometimes it hovers a while
+  face = random(2) ? 1 : -1;
+  x = face > 0 ? -L * 0.6f : W + L * 0.6f;
+  ty = kind == 5 ? rnd(23.2f, 24.2f) : kind == 0 ? rnd(6, 17) : kind == 2 ? rnd(8, 17) : rnd(5, 19);
+  y = ty, spd = TANK_KIND[kind][5] * rnd(0.8f, 1.2f), on = true;
 }
 
 void TankFish::swim(float dt) {
-  float v = TANK_KIND[kind][5] * (follow ? 1.35f : 1);
-  float dx = tx - x;
-  float want = fabsf(dx) > 0.8f ? (dx > 0 ? 1 : -1) : (face >= 0 ? 1 : -1);
-  face += constrain(want - face, -2.2f * dt, 2.2f * dt);  // a turn takes about a second
-  if (rest > 0) rest -= dt;
-  float go = rest > 0 ? 0.04f : clamp01(fabsf(dx) / 3 + 0.15f);
-  x += face * v * go * dt;  // forward only as fast as it faces the way it is going
-  y += constrain(ty - y, -v * 0.3f * dt, v * 0.3f * dt);
-  ph += dt * (4 + 8 * go);
-  if (!follow && ((fabsf(dx) < 1 && fabsf(ty - y) < 0.8f && rest <= 0) || random(1000) < dt * 60)) aim();
+  if (!on) {
+    rest -= dt;
+    return;
+  }
+  float L = TANK_KIND[kind][0];
+  x += face * spd * dt;
+  ph += dt * 9;
+  y += constrain(ty - y, -spd * 0.25f * dt, spd * 0.25f * dt);
+  if (kind != 5 && random(1000) < dt * 250) ty = constrain(ty + rnd(-3, 3), 4.0f, 20.0f);  // drifts up and down a little
+  float out = L * 0.6f + (kind == 0 ? 9 : 0);  // the school's leader waits for the rest to leave too
+  if (face > 0 ? x > W + out : x < -out) on = false, rest = rnd(2, 9);
 }
 
 // Half the body's height at b (0 where the tail joins, 1 at the nose).
@@ -2454,18 +2456,25 @@ void fxFish32() {
       f.kind = KIND[i], f.depth = DEPTH[i], f.follow = KIND[i] == 0 && i > 0;
       f.ox = i == 0 ? 0 : rnd(-4.5f, 4.5f), f.oy = i == 0 ? 0 : rnd(-2.5f, 2.5f);
       if (KIND[i] == 4) f.ox = i == 9 ? 1 : -1;  // guppy tail colour
-      f.aim();
-      f.x = rnd(6, 26), f.y = f.ty, f.face = random(2) ? 1 : -1, f.ph = rnd(0, 6), f.rest = 0;
+      f.on = false, f.rest = rnd(0, 8), f.ph = rnd(0, 6), f.face = 1, f.x = -20, f.y = 10;
     }
     for (auto &b : bub) b[0] = rnd(2, 26), b[1] = rnd(0, 6.3f), b[2] = random(3);
   }
   float dt = sdt(), t = tsec;
+  // Only a few fish (the neon school counts as one) cross the tank at a time.
+  int active = 0;
+  for (auto &f : fish) active += f.on && !f.follow;
   for (int i = 0; i < 12; i++) {
     TankFish &f = fish[i];
-    if (f.follow) {  // the neons keep together, each a little loose
-      f.tx = fish[0].x + f.ox + 1.5f * fsin(t * 0.4f + i);
-      f.ty = constrain(fish[0].y + f.oy + 0.8f * fsin(t * 0.5f + i * 2), 3.0f, 21.0f);
+    if (f.follow) {  // the neons trail their leader, each a little loose
+      TankFish &l = fish[0];
+      f.on = l.on, f.face = l.face;
+      f.x = l.x - l.face * (1.5f + fabsf(f.ox) * 1.4f) + 0.8f * fsin(t * 0.6f + i);
+      f.y = constrain(l.y + f.oy + 0.7f * fsin(t * 0.5f + i * 2), 3.0f, 21.0f);
+      f.ph += dt * 10;
+      continue;
     }
+    if (!f.on && f.rest <= 0 && active < 3 && random(1000) < dt * 800) f.enter(), active++;
     f.swim(dt);
   }
 
@@ -2572,7 +2581,7 @@ void fxFish32() {
       fb[y][x] = mix8(fb[y][x], c, a + (a >> 7));
     }
   for (int i = 0; i < 12; i++)
-    if (fish[i].depth == 0) fish[i].draw(t);
+    if (fish[i].depth == 0 && fish[i].on) fish[i].draw(t);
   for (int y = 20; y < H; y++)
     for (int x = 0; x < W; x++) {
       int a = propA[y - 20][x];
@@ -2591,7 +2600,7 @@ void fxFish32() {
   blade(30.2f, 23, -0.02f, 1.9f, 1.3f, 0x1A5A22, 0x58B040, 1);
   for (int x = 7; x < 20; x += 2) blade(x + fwHash(x + 740), 2 + 1.5f * fwHash(x + 750), 0.1f, x, 0.9f, 0x2A7A28, 0x60C040, 1);
   for (int i = 0; i < 12; i++)
-    if (fish[i].depth == 1) fish[i].draw(t);
+    if (fish[i].depth == 1 && fish[i].on) fish[i].draw(t);
   // Bubbles from an air stone behind the rock, wobbling and growing as they rise.
   for (auto &b : bub) {
     b[0] -= (7 + 2.5f * b[2]) * dt;
@@ -2605,7 +2614,7 @@ void fxFish32() {
     if (sz > 0.9f) addAA(bx - 0.8f, by - 0.8f, 0x283838);  // a glint on the bigger ones
   }
   for (int i = 0; i < 12; i++)
-    if (fish[i].depth == 2) fish[i].draw(t);
+    if (fish[i].depth == 2 && fish[i].on) fish[i].draw(t);
   // Two blades right at the front glass, darker, that fish pass behind.
   blade(0.8f, 27, 0.03f, 0.4f, 1.4f, 0x0C3A14, 0x2A7A28, 0.95f);
   blade(31.4f, 25, -0.04f, 2.6f, 1.4f, 0x0C3A14, 0x2A7A28, 0.95f);
