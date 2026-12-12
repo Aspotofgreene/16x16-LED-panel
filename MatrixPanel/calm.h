@@ -144,9 +144,9 @@ void fxFireflies() {
     if (wave < 4) glow = max(glow, expf(-sqf((wave * 5.5f - 1 - x) / 1.8f)));
     if (glow <= 0.02f) continue;
     if (far) glow *= 0.5f;
-    softGlow(x, y, far ? 1.6f : 2.6f, 0x60C000, glow * 1.5f);
-    addAAU(x, y, scale(0xE0FF60, 255 * glow, 255 * glow, 255 * glow));
-    if (!far && y > 10) softGlow(x, y + 1.5f, 2.2f, 0x305818, glow);  // lighting the grass below
+    softGlow(x, y, far ? 1.6f : 2.6f, 0xD03800, glow * 1.5f);
+    addAAU(x, y, scale(0xFF9A38, 255 * glow, 255 * glow, 255 * glow));
+    if (!far && y > 10) softGlow(x, y + 1.5f, 2.2f, 0x581800, glow);  // lighting the grass below
   }
   gammaAll();
 }
