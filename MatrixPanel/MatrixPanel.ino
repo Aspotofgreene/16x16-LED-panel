@@ -71,6 +71,7 @@ enum Effect {
   FX_GARDEN, FX_ROCKET, FX_FISH, FX_DAY, FX_CAT, FX_SNOWMAN,  // stories (keep together)
   FX_DREAM,
   FX_HATCH, FX_UFO, FX_SHOWER, FX_VOLCANO, FX_FETCH,  // more stories, added after Dream to keep saved numbers
+  // (Hatching and Fetch were removed; their numbers stay empty so saved playlists still line up)
   FX_RACE, FX_BRICKS,  // retro arcade stories
   FX_PUNCH, FX_WEB, FX_IRON, FX_SKY, FX_BAT, FX_SHIELD, FX_SMASH, FX_SPARK, FX_ANT, FX_THUNDER, FX_ARROW, FX_BARK,  // heroes
   FX_CLOUDS,
@@ -1745,11 +1746,9 @@ void drawEffect() {
     case FX_CAT:       fxCat(); break;
     case FX_SNOWMAN:   fxSnowman(); break;
     case FX_DREAM:     fxDream(); break;
-    case FX_HATCH:     fxHatch(); break;
     case FX_UFO:       fxUfo(); break;
     case FX_SHOWER:    fxShower(); break;
     case FX_VOLCANO:   fxVolcano(); break;
-    case FX_FETCH:     fxFetch(); break;
     case FX_RACE:      fxRace(); break;
     case FX_BRICKS:    fxBricks(); break;
     case FX_PUNCH:     fxPunch(); break;
@@ -1850,9 +1849,19 @@ bool loadImage(int slot) {
 }
 
 // ---- Playlist ---------------------------------------------------------------
+// Effects that were removed but keep their numbers.
+inline bool fxGone(int fx) { return fx == FX_HATCH || fx == FX_FETCH; }
+// Drops removed effects from the playlist.
+void prunePlaylist() {
+  int n = 0;
+  for (int i = 0; i < plLen; i++)
+    if (!fxGone(playlist[i])) playlist[n++] = playlist[i];
+  plLen = n;
+}
 bool playItem(uint8_t item) {
   textPassDone = false;
   if (item < FX_COUNT) {
+    if (fxGone(item)) return false;
     cfg.mode = MODE_EFFECT;
     cfg.effect = item;
   } else if (item == PL_CLOCK) {
@@ -1898,7 +1907,8 @@ void nextItem() {
 
 void defaultPlaylist() {
   plLen = 0;
-  for (int i = 1; i < FX_COUNT; i++) playlist[plLen++] = i;
+  for (int i = 1; i < FX_COUNT; i++)
+    if (!fxGone(i)) playlist[plLen++] = i;
   playlist[plLen++] = PL_CLOCK;
 }
 
@@ -1930,6 +1940,8 @@ void loadCfg() {
   cfg.psuAmps = constrain(prefs.getUChar("psu", PSU_AMPS_DEFAULT), 1, 60);
   if (prefs.isKey("pl")) plLen = prefs.getBytes("pl", playlist, MAX_PL);
   else defaultPlaylist();
+  prunePlaylist();
+  if (fxGone(cfg.effect)) cfg.effect = FX_RAINBOW;
   if (cfg.mode == MODE_IMAGE && !loadImage(cfg.slot)) cfg.mode = MODE_EFFECT;
 }
 
@@ -2042,6 +2054,7 @@ void handleSet() {
   if (server.hasArg("on")) cfg.on = argBool("on");
   if (server.hasArg("mode")) cfg.mode = argInt("mode", 0, 3);
   if (server.hasArg("effect")) cfg.effect = argInt("effect", 0, FX_COUNT - 1);
+  if (fxGone(cfg.effect)) cfg.effect = FX_RAINBOW;
   if (server.hasArg("bri")) cfg.brightness = argInt("bri", 1, 255);
   if (server.hasArg("speed")) cfg.speed = argInt("speed", 1, 100);
   if (server.hasArg("color")) cfg.color = argColor("color");
@@ -2099,7 +2112,7 @@ void handleSet() {
       int end = s.indexOf(',', i);
       if (end < 0) end = s.length();
       int v = s.substring(i, end).toInt();
-      if (end > i && (v < FX_COUNT || v == PL_CLOCK || v == PL_TEXT || (v >= PL_IMG && v < PL_IMG + IMG_SLOTS)))
+      if (end > i && !fxGone(v) && (v < FX_COUNT || v == PL_CLOCK || v == PL_TEXT || (v >= PL_IMG && v < PL_IMG + IMG_SLOTS)))
         playlist[plLen++] = v;
       i = end + 1;
     }

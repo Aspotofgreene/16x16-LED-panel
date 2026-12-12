@@ -747,65 +747,6 @@ void fxSnowman() {
   storyFade(LEN);
 }
 
-// ---- Hatching: an egg wobbles, cracks, a chick pops out and follows mum ----
-const char *const HEN[] = {".R....", "WKW..W", "YWWWWW", ".WWWW.", "..Y.Y."};
-const char *const CHICK[] = {".KC.", "BCCC", ".CCC"};
-const char *const CHICK_BLINK[] = {".CC.", "BCCC", ".CCC"};
-
-void fxHatch() {
-  const float LEN = 23;
-  storyStart(LEN);
-  float t = storyT;
-  skyGradient(0x102050, 0x5090D0, 12);
-  rect(0, 12, W - 1, H - 1, 0x187018);
-  static const Ink HI[] = {{'R', 0xE01010}, {'W', 0xD0D0D0}, {'K', 0x101010}, {'Y', 0xFF9000}, {0, 0}};
-  static const Ink CI[] = {{'C', 0xFFE000}, {'K', 0x101010}, {'B', 0xFF8000}, {0, 0}};
-  // The egg wobbles in short bursts, harder as hatching gets closer.
-  float wob = 0;
-  if (t > 2 && t < 9.5f && fmodf(t, 1.6f) < 0.5f) wob = fsin(t * 30) * (0.4f + 0.06f * t);
-  float ex = 7.5f + wob;
-  const uint32_t SHELL = 0xE0E0C8, CRACK = 0x505050;
-  bool open = t > 9.5f;
-  // Lower half of the egg (the whole egg until it opens).
-  for (int y = 6; y <= 13; y++)
-    for (int x = 4; x <= 11; x++) {
-      float dx = (x - ex) / 2.4f, dy = (y - 9.5f) / 3.1f;
-      if (dx * dx + dy * dy <= 1 && (!open || y >= 9)) setPx(x, y, SHELL);
-    }
-  // The chick sits in the bottom half once the top pops off.
-  bool hopped = t > 16.5f;
-  if (open && !hopped) drawArt(fmodf(t, 2.5f) < 0.15f ? CHICK_BLINK : CHICK, 3, 6, 7 - ease(seg(9.5f, 10.2f)), CI);
-  if (!open) {
-    if (t > 5) setPx(roundf(ex) - 1, 9, CRACK), setPx(roundf(ex), 8, CRACK);
-    if (t > 6.5f) setPx(roundf(ex) + 1, 9, CRACK), setPx(roundf(ex) - 2, 8, CRACK);
-    if (t > 8) setPx(roundf(ex) + 2, 8, CRACK);
-  } else if (t < 11.5f) {  // the top of the shell flies off
-    float p = seg(9.5f, 11.5f);
-    ellipse(7.5f - 7 * p, 7 - 8 * fsin(PI * p * 0.8f), 2, 1.2f, SHELL);
-  }
-  // Nest of straw in front of the egg.
-  for (int y = 12; y <= 14; y++)
-    for (int x = 2; x <= 13; x++) {
-      float dx = (x - 7.5f) / 5.2f, dy = (y - 13) / 1.6f;
-      if (dx * dx + dy * dy <= 1) setPx(x, y, (x + y * 2) % 3 ? 0x806020 : 0xB08830);
-    }
-  // Mum arrives, a heart, then the chick hops out and they walk off together.
-  float hx = lerpf(17, 9.5f, ease(seg(12.5f, 15))) - 16 * seg(18, 22.5f);
-  float walk = (t > 12.5f && t < 15) || t > 18 ? (int)(t * 5) % 2 : 0;
-  if (t > 12.5f) drawArt(HEN, 5, hx, 7 - walk, HI);
-  if (t > 15 && t < 16.5f) {
-    for (int i = 0; i < 2; i++) setPx(8 + i * 2, 2, 0xFF2050);
-    for (int x = 8; x <= 10; x++) setPx(x, 3, 0xFF2050);
-    setPx(9, 4, 0xFF2050);
-  }
-  if (hopped) {
-    float cx = lerpf(6, 4, seg(16.5f, 17.3f)) - 16 * seg(18.6f, 22.8f);
-    float cy = lerpf(6, 9, seg(16.5f, 17.3f)) - 2.5f * fsin(PI * seg(16.5f, 17.3f)) - (t > 18.6f ? (int)(t * 6) % 2 : 0);
-    drawArt(CHICK, 3, cx, cy, CI);
-  }
-  storyFade(LEN);
-}
-
 // ---- UFO: a flying saucer beams up a cow, then gives it back -------------
 const char *const COW[] = {"......K.", "WWKWWWWW", "WKKWWWWP", "WWWWKW..", "W.W..W.W"};
 const char *const QUESTION[] = {"XX.", "..X", ".X.", "...", ".X."};
@@ -1080,64 +1021,6 @@ void fxVolcano() {
   storyFade(LEN);
 }
 
-// ---- Fetch: a dog chases a ball, brings it back, then makes a flying catch -
-const char *const DOG[] = {"....HE.", ".BBBHHN", ".BBBB..", ".B..B.."};
-const char *const DOG_RUN[] = {"....HE.", ".BBBHHN", ".BBBB..", "..BB..."};
-
-void fxFetch() {
-  const float LEN = 21;
-  storyStart(LEN);
-  float t = storyT;
-  skyGradient(0x0838A0, 0x4080D0, 14);
-  ellipse(fmodf(tsec * 0.8f, 24) - 4, 2, 3, 1, 0x707078);
-  rect(0, 14, W - 1, H - 1, 0x208020);
-  static const Ink KID[] = {{'H', 0xF0B080}, {'S', 0xE03030}, {'L', 0x303070}, {0, 0}};
-  static const Ink DI[] = {{'B', 0xA06030}, {'H', 0xB07040}, {'E', 0x101010}, {'N', 0x101010}, {0, 0}};
-  // The kid, who throws and later jumps for joy.
-  float kidJump = t > 17 ? fabsf(fsin((t - 17) * 6)) * 1.5f : 0;
-  int ky = roundf(10 - kidJump);
-  drawArt(PERSON, 4, 1, ky, KID);
-  bool armUp = (t > 1.6f && t < 2.2f) || (t > 12.6f && t < 13.2f) || t > 17;
-  if (armUp) setPx(3, ky - 1, 0xF0B080);
-  // Where the dog is and which way it faces.
-  float dx = 6, dy = 10;
-  bool left = false, running = false;
-  if (t > 2.4f && t < 4.6f) dx = lerpf(6, 18, seg(2.4f, 4.6f)), running = true;
-  else if (t >= 4.6f && t < 6.5f) dx = 30;  // off chasing the ball
-  else if (t >= 6.5f && t < 9.5f) dx = lerpf(17, 5, seg(6.5f, 9.5f)), left = running = true;
-  else if (t >= 9.5f && t < 12.5f) dx = 5, left = true;
-  else if (t >= 12.5f && t < 16) {  // second throw: a running jump for the catch
-    dx = lerpf(5, 6, seg(13.5f, 14.5f));
-    dy = 10 - 5 * fsin(PI * seg(14.4f, 15.6f));
-    running = t > 13.5f && t < 14.5f;
-  } else if (t >= 16) dx = lerpf(6, 5, seg(16, 17)), left = true;
-  if (dx < 20) {
-    drawArt(running && (int)(t * 8) % 2 ? DOG_RUN : DOG, 4, dx, dy, DI, left);
-    bool wag = (int)(t * 10) % 2;
-    setPx(left ? dx + 6 : dx, dy + (wag ? 0 : 1), 0xA06030);
-  }
-  // The ball: thrown, carried back, dropped, thrown high, caught.
-  int nose = left ? roundf(dx) : roundf(dx) + 6;
-  uint32_t BALL = 0xFF2020;
-  if (t < 1.6f) setPx(3, 10, BALL);
-  else if (t < 3.6f) {
-    float p = seg(2, 3.6f);
-    setPx(lerpf(3, 18, p), 9 - 6 * fsin(PI * p), BALL);
-  } else if (t > 6.5f && t < 9.5f) setPx(nose, dy + 2, BALL);
-  else if (t >= 9.5f && t < 12.3f) setPx(4, 13, BALL);
-  else if (t >= 12.3f && t < 13) setPx(3, ky - 1, BALL);
-  else if (t >= 13 && t < 15) {
-    float p = seg(13, 15);
-    setPx(lerpf(3, 11.5f, p), lerpf(9, 5, p) - 7 * fsin(PI * p), BALL);
-  } else if (t >= 15) setPx(nose, dy + 2, BALL);
-  // A happy heart between them.
-  if (t > 10 && t < 12) {
-    setPx(3, 6, 0xFF2050), setPx(5, 6, 0xFF2050);
-    for (int x = 3; x <= 5; x++) setPx(x, 7, 0xFF2050);
-    setPx(4, 8, 0xFF2050);
-  }
-  storyFade(LEN);
-}
 
 // ============================================================================
 // Retro arcade stories: little "attract mode" games that play themselves.
