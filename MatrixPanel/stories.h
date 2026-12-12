@@ -738,7 +738,106 @@ void fxShower() {
 }
 
 // ---- Volcano: smoke, an eruption, lava cools, and the island turns green ---
+// The volcano at full 32x32 detail: a centred, shaded cone that rumbles,
+// erupts, runs with lava, cools and turns green again.
+void capsule(float ax, float ay, float bx, float by, float ra, float rb, uint32_t c, float a);
+void fxVolcano32() {
+  const float LEN = 22, VX = 17.5f, TOP = 9;
+  static struct { float x, y, vx, vy; } lava[28];
+  if (storyStart(LEN))
+    for (auto &l : lava) l = {VX, 40, 0, 0};
+  float t = storyT, dt = sdt();
+  float erupt = seg(6, 7) * (1 - seg(13, 16));
+  auto half = [&](float y) { return 2.2f + (y - TOP) * 0.66f; };
+  skyGradient(lerpColor(0x0838A0, 0x200408, erupt), lerpColor(0x4080D0, 0x902008, erupt), 14);
+  // Smoke rises from the crater before it blows; then a big dark cloud.
+  if (t < 7)
+    for (int i = 0; i < 4; i++) {
+      float p = fmodf(t * 0.5f + i / 4.0f, 1);
+      uint8_t v = 95 * (1 - p) * seg(1, 2);
+      disc((VX + 3 * fsin(t * 0.8f + i * 2) * p) / 2, (TOP - 1 - 14 * p) / 2, 0.5f + 1.4f * p, rgb(v, v, v));
+    }
+  if (erupt > 0) {
+    uint8_t v = 64 * erupt;
+    ellipse(VX / 2 - 0.25f, 1.2f, 7.5f * erupt, 2.2f, rgb(v, v * 0.8f, v * 0.8f));
+    ellipse(VX / 2 - 3, 2, 3.5f * erupt, 1.4f, rgb(v * 0.8f, v * 0.6f, v * 0.6f));
+  }
+  // Sea, with waves rolling in, and the sand.
+  for (int y = 28; y < 32; y++)
+    for (int x = 0; x < 32; x++) {
+      int k = (x + 2 * y + (int)(tsec * 5)) % 9;
+      fb[y][x] = k == 0 ? 0x70A8E8 : k < 3 ? 0x2E68C8 : 0x0838A0;
+    }
+  for (int x = 0; x < 32; x++) fb[26][x] = 0xA88850, fb[27][x] = 0x907040;
+  // The cone: lit from the left, darker on the right, with gullies.
+  uint8_t glow = 255 * max(seg(4.5f, 6), erupt);
+  for (int y = TOP; y < 26; y++) {
+    float h = half(y);
+    for (int x = 0; x < 32; x++) {
+      float d = (x + 0.5f - VX) / h;
+      if (fabsf(d) > 1) {
+        if (fabsf(d) < 1 + 0.6f / h) mixPx(x, y, 0x4A2A18, 0.5f);
+        continue;
+      }
+      uint32_t c = lerpColor(0x7A4A2C, 0x3A2010, constrain(d * 0.5f + 0.5f, 0.0f, 1.0f));
+      if (fwHash(x * 37 + (y / 3) * 11 + 1500) > 0.82f) c = scale(c, 200, 190, 185);  // gullies
+      if (y < TOP + 2 && fabsf(d) < 0.55f) c = lerpColor(0x201008, scale(0xFF3000, glow, glow, glow), 0.4f + 0.6f * (y - TOP) / 2.0f);  // crater
+      fb[y][x] = c;
+    }
+  }
+  if (erupt > 0) softGlow(VX / 2 - 0.25f, TOP / 2, 2.5f, 0x902000, erupt);
+  // Lava runs down both slopes in winding rivers, cools to dark rock, and then plants grow.
+  float flow = 16 * ease(seg(6.5f, 10)), cool = seg(12, 16);
+  for (int side = -1; side <= 1; side += 2)
+    for (int i = 0; i < flow; i++) {
+      float y = TOP + 1 + i, x = VX + side * (half(y) * 0.55f) + 0.8f * fsin(y * 0.6f + side);
+      bool hot = (int)(t * 8 + i) % 3 != 0;
+      uint32_t c = lerpColor(t > 6.5f ? (hot ? 0xFF6000 : 0xFF3000) : 0, 0x2A2222, cool);
+      uint32_t core = lerpColor(0xFFC040, 0x343030, cool);
+      setPx(x - 1, y, c), setPx(x, y, core), setPx(x + 1, y, c);
+    }
+  float green = seg(16, 19);
+  static const int8_t SPROUTS[][2] = {{9, 24}, {12, 21}, {15, 17}, {20, 19}, {24, 23}, {26, 25}, {14, 24}, {21, 14}};
+  for (int i = 0; i < 8; i++)
+    if (green > i / 8.0f) {
+      int x = SPROUTS[i][0], y = SPROUTS[i][1];
+      setPx(x, y, 0x20A020), setPx(x - 1, y + 1, 0x188018), setPx(x + 1, y + 1, 0x188018);
+    }
+  // A palm tree on the beach.
+  for (int y = 15; y < 27; y++) {
+    float x = 3.2f + (26 - y) * 0.12f;
+    setPx(x, y, y % 2 ? 0x6A3812 : 0x804818), setPx(x + 1, y, 0x502808);
+  }
+  static const float FROND[][2] = {{-4, 2.5f}, {-3, 0.5f}, {0, -2}, {3.5f, 0.5f}, {5, 2.5f}};
+  for (auto &f : FROND) {
+    float sw = 0.3f * fsin(tsec * 1.5f + f[0]);
+    for (int k = 0; k <= 5; k++) {
+      float u = k / 5.0f;
+      setPx(roundf(4.5f + f[0] * u), roundf(14.5f + (f[1] + sw) * u + 1.5f * u * u * (fabsf(f[0]) > 2)), k > 3 ? 0x189018 : 0x20B030);
+    }
+  }
+  // Lava bombs arc out of the crater, glowing, with short trails.
+  for (auto &l : lava) {
+    if (l.y > 26 && t > 6 && t < 11.5f) l = {VX + rnd(-1, 1), TOP, rnd(-9, 9), rnd(-22, -12)};
+    if (l.y > 26) continue;
+    l.vy += 28 * dt;
+    l.x += l.vx * dt, l.y += l.vy * dt;
+    addAA(l.x - 0.5f, l.y - 0.5f, l.vy < 0 ? 0xFFD040 : 0xFF5000);
+    addAA(l.x - 0.5f - l.vx * 0.03f, l.y - 0.5f - l.vy * 0.03f, 0x602000);
+  }
+  // A bird flaps by once all is calm.
+  if (t > 17 && t < 21.5f) {
+    float bx = lerpf(-4, 35, seg(17, 21.5f)), by = 6 + 2 * fsin(t * 2);
+    int up = (int)(t * 6) % 2 ? 2 : 0;
+    setPx(bx, by, 0xF0F0F0);
+    setPx(bx - 1, by - up / 2, 0xE0E0E0), setPx(bx + 1, by - up / 2, 0xE0E0E0);
+    setPx(bx - 2, by - up, 0xD0D0D0), setPx(bx + 2, by - up, 0xD0D0D0);
+  }
+  storyFade(LEN);
+}
+
 void fxVolcano() {
+  if (S > 1) return fxVolcano32();
   const float LEN = 22;
   static struct { float x, y, vx, vy; } lava[20];
   if (storyStart(LEN))

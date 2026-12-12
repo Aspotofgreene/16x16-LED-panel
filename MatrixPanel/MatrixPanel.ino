@@ -424,7 +424,56 @@ void fxFire() {
 }
 
 int8_t drops[MAXN];
+// The digital rain at 32x32 with depth: far columns are dim, thin, slow
+// and short; near ones are bright, wide, fast and long, and pass in front.
+float fwHash(uint32_t i);
+uint32_t lerpColor(uint32_t a, uint32_t b, float f);
+// Mixes colour c into the pixel by amount a (0..1), skipping pixels off the canvas.
+void mixPx(int x, int y, uint32_t c, float a) {
+  if (x >= 0 && y >= 0 && x < W && y < H && a > 0) fb[y][x] = lerpColor(fb[y][x], c, min(a, 1.0f));
+}
+struct CodeDrop {
+  float y, v;
+  int8_t x, len, z;
+  void reset(bool anywhere);
+};
+CodeDrop code[40];
+void CodeDrop::reset(bool anywhere) {
+  CodeDrop &r = *this;
+  int z = random(10) < 5 ? 0 : random(10) < 7 ? 1 : 2;  // half far, then middle, a few near
+  r.z = z, r.x = random(W - (z == 2 ? 1 : 0));
+  r.len = z == 0 ? random(5, 9) : z == 1 ? random(9, 15) : random(15, 24);
+  r.v = (z == 0 ? rnd(5, 8) : z == 1 ? rnd(10, 15) : rnd(20, 28));
+  r.y = anywhere ? rnd(0, H + r.len) : -rnd(0, 12);
+}
+void fxMatrix32() {
+  if (fxFresh)
+    for (auto &r : code) r.reset(true);
+  float dt = sdt();
+  fill(0);
+  static const uint32_t TAIL[3] = {0x041C08, 0x0C7020, 0x38FF68}, HEAD[3] = {0x1A4824, 0x80E090, 0xFFFFFF};
+  for (int z = 0; z < 3; z++)  // far first, so near columns cover them
+    for (auto &r : code) {
+      if (r.z != z) continue;
+      r.y += r.v * dt;
+      if (r.y - r.len > H) r.reset(false);
+      int hy = r.y;
+      for (int k = 0; k < r.len; k++) {
+        int y = hy - k;
+        if (y < 0 || y >= H) continue;
+        // Each cell is a "character" that flickers as it changes.
+        float g = fwHash(r.x * 131 + y * 17 + ((int)(tsec * 7) + r.x) * 7919);
+        float b = (1 - (float)k / r.len) * (z == 2 ? 0.75f + 0.25f * g : 0.5f + 0.5f * g);
+        if (z == 2 && y % 4 == 3) b *= 0.45f;  // gaps between the big near characters
+        uint32_t c = k == 0 ? HEAD[z] : scale(TAIL[z], 255 * b, 255 * b, 255 * b);
+        mixPx(r.x, y, c, k == 0 ? 1 : min(1.0f, b * 1.6f));
+        if (z == 2) mixPx(r.x + 1, y, k == 0 ? 0xC0FFD0 : scale(c, 190, 190, 190), k == 0 ? 1 : min(1.0f, b * 1.6f));
+      }
+    }
+}
+
 void fxMatrix() {
+  if (S > 1) return fxMatrix32();
   static float acc;
   bool hi = S > 1;  // twice the rows: step twice as often with shorter fades
   for (int n = ticks(acc, 12 * S); n > 0; n--) {
@@ -1656,7 +1705,7 @@ bool fxHiRes(uint8_t e) {
     case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
     case FX_SANDGARDEN: case FX_HOURGLASS: case FX_BREATHEGUIDE:
     case FX_HALLOWEEN: case FX_SNOW: case FX_HEARTS: case FX_NEWYEAR: case FX_BIRTHDAY: case FX_ANNIVERSARY:
-    case FX_DREAM:
+    case FX_DREAM: case FX_VOLCANO:
       return true;
     default: return false;
   }
