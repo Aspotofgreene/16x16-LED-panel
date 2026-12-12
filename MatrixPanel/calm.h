@@ -3013,3 +3013,180 @@ void fxDay32() {
     addAA(x - 0.5f, y - 0.5f, scale(0xFFD860, 255 * v, 255 * v, 255 * v));
   }
 }
+
+// ---- Police Chase (four panels): an original pursuit story. Seen from
+// behind a police car on a winding road at dusk: it weaves past traffic,
+// fires its turbo, catches the red getaway car, bumps it three times in a
+// shower of sparks until it pulls over, and the lights flash. On one panel
+// Turbo Road plays instead.
+// A car seen from behind: centre x, bottom y, width in pixels.
+void carBack(float cx, float by, float w, uint32_t body, uint32_t roof, bool brake) {
+  float h = w * 0.58f;
+  for (int y = max(0, (int)floorf(by - h)); y <= min(H - 1, (int)by); y++) {
+    float v = (by + 0.5f - y) / h;  // 0 bottom .. 1 top
+    float half = w * 0.5f * (v > 0.62f ? 0.74f : v > 0.55f ? 0.88f : 1);  // a narrower cabin
+    for (int x = max(0, (int)floorf(cx - half - 1)); x <= min(W - 1, (int)(cx + half + 1)); x++) {
+      float cov = clamp01(half + 0.5f - fabsf(x + 0.5f - cx)) * clamp01((1.05f - v) * h);
+      if (cov <= 0) continue;
+      float u = fabsf(x + 0.5f - cx) / half;
+      uint32_t c;
+      if (v < 0.17f) c = u > 0.6f ? 0x0C0C0C : 0x2A2A2E;  // tyres and bumper
+      else if (v < 0.55f) {
+        c = body;
+        if (v > 0.27f && v < 0.46f && u > 0.62f) c = brake ? 0xFF2414 : 0xB01408;  // tail lights
+        else if (v > 0.22f && v < 0.36f && u < 0.26f) c = 0xE0DCC0;              // number plate
+      } else if (v < 0.62f) c = mix8(body, 0x000000, 70);
+      else c = u < 0.78f && v < 0.93f ? 0x0E1626 : roof;  // rear window
+      blendPx(x, y, c, cov);
+    }
+  }
+}
+
+void fxPursuit32() {
+  const float LEN = 34, HZ = 12;
+  static float pos, bg, cam, traffic[3][2], spark[12][5];
+  static uint8_t bumped;
+  if (storyStart(LEN)) {
+    pos = 0, bg = 0, cam = -0.4f, bumped = 0;
+    traffic[0][0] = 24, traffic[0][1] = -0.45f, traffic[1][0] = 50, traffic[1][1] = 0.45f, traffic[2][0] = 78, traffic[2][1] = -0.45f;
+    for (auto &s : spark) s[4] = 0;
+  }
+  float t = storyT, tt = tsec, dt = sdt();
+  // Speed: pull away, cruise, turbo, then slow to a stop.
+  float turbo = seg(12.5f, 13) * (1 - seg(16.5f, 17.5f));
+  float sp = 22 * ease(seg(0.3f, 3)) * (1 + 0.7f * turbo) * (1 - ease(seg(25.5f, 29)));
+  pos += sp * dt;
+  float cNow = (1.1f * fsin(pos * 0.018f) + 0.5f * fsin(pos * 0.047f + 1)) * (1 - 0.7f * seg(25, 28));
+  bg += cNow * sp * dt * 0.06f;
+  // The getaway car: far ahead, slowly caught, then fast in the turbo.
+  float tgtD = t < 3 ? 55 : t < 12.5f ? lerpf(55, 34, seg(3, 12.5f)) : lerpf(34, 5.4f, ease(seg(12.5f, 17.5f)));
+  float hit = 0;  // 1 at the moment of each bump
+  for (int i = 0; i < 3; i++) hit = max(hit, clamp01(1 - fabsf(t - (19.2f + i * 2)) / 0.45f));
+  if (t > 17.5f) tgtD = 5.4f - 1.9f * hit * hit;
+  if (t > 25) tgtD = lerpf(5.4f, 4.6f, ease(seg(25, 29)));
+  float tgtLane = t < 25 ? 0.45f * fsin(t * 0.7f) : lerpf(0.45f * fsin(25 * 0.7f), 0.95f, ease(seg(25, 28.5f)));
+  if (hit > 0.85f) tgtLane += 0.08f * fsin(tt * 40);  // jolted
+  // Sparks fly at each bump.
+  int b = t > 19 ? min(3, (int)((t - 19) / 2) + 1) : 0;
+  if (b > bumped && hit > 0.8f) {
+    bumped = b;
+    for (auto &s : spark) s[0] = 16 + rnd(-3, 3), s[1] = 22, s[2] = rnd(-9, 9), s[3] = rnd(-12, -3), s[4] = rnd(0.5f, 1);
+  }
+  // The camera follows the police car's lane: dodging traffic, then the getaway car.
+  float want = -0.4f;
+  for (auto &c : traffic)
+    if (c[0] < 14 && c[0] > 1 && c[1] < 0) want = 0.4f;
+  if (t > 17) want = tgtLane;
+  if (t > 25.5f) want = 0.45f;
+  cam += constrain(want - cam, -0.9f * dt, 0.9f * dt);
+
+  // Dusk sky with a few stars, and a city skyline that slides on the bends.
+  for (int y = 0; y < HZ; y++) {
+    uint32_t c = y < 7 ? lerpColor(0x080A2A, 0x4A1E58, y / 6.0f) : lerpColor(0x4A1E58, 0xE0602A, (y - 6) / 5.0f);
+    for (int x = 0; x < W; x++) fb[y][x] = c;
+  }
+  for (int i = 0; i < 10; i++) blendPx(fwHash(i + 960) * 32, fwHash(i + 970) * 6, 0xE0E0FF, 0.4f + 0.3f * fsin(tt * 2 + i));
+  for (int x = 0; x < W; x++) {
+    int bx = (int)floorf((x + bg) / 3);
+    int h = 2 + fwHash(bx * 3 + 980) * 6;
+    for (int y = (int)HZ - h; y < HZ; y++) {
+      bool win = ((int)floorf(x + bg) % 3 != 0) && (y % 2) && fwHash(bx * 31 + y * 7 + 990) > 0.55f;
+      setPx(x, y, win ? 0xE0B050 : 0x161430);
+    }
+  }
+  // The road, row by row into the distance, with stripes that rush past.
+  auto centre = [&](float p) { return 16 + cNow * 16 * sqf(1 - p) - cam * 30 * p; };
+  for (int y = HZ; y < H; y++) {
+    float p = (y - HZ + 0.5f) / (H - HZ), z = 3 / p, half = 30 * p, cx = centre(p);
+    bool band = (int)floorf((pos + z) * 0.5f) & 1;
+    float fog = sqf(sqf(1 - p)) * 0.8f;
+    for (int x = 0; x < W; x++) {
+      float d = fabsf(x + 0.5f - cx) / half;
+      uint32_t c;
+      if (d < 1) {
+        c = band ? 0x34343A : 0x2C2C32;
+        if (band && fabsf(x + 0.5f - cx) < max(0.4f, 0.7f * p)) c = 0xE8DCA0;  // centre line
+      } else if (d < 1.13f) c = band ? 0xD82020 : 0xE8E8E8;  // kerb
+      else c = band ? 0x2A6428 : 0x225822;
+      fb[y][x] = mix8(c, 0x5A2A50, fog * 256);
+    }
+  }
+  // Where something at distance d and lane (-1..1) shows on screen.
+  auto proj = [&](float d, float lane, float &x, float &y, float &p) {
+    p = 3 / d, y = HZ + p * (H - HZ) - 0.5f, x = centre(p) + lane * 30 * p;
+  };
+  // Street lamps along both sides.
+  for (int k = (int)(pos / 14) + 5; k > (int)(pos / 14); k--) {
+    float d = k * 14 - pos;
+    if (d < 3.2f) continue;
+    for (int side = -1; side <= 1; side += 2) {
+      float x, y, p;
+      proj(d, side * 1.35f, x, y, p);
+      aaLine(x, y, x, y - 13 * p, 0.35f * p + 0.2f, 0.25f * p + 0.15f, 0x2A2A34);
+      aaLine(x, y - 13 * p, x - side * 2.5f * p, y - 13.5f * p, 0.25f, 0.2f, 0x2A2A34);
+      softGlow((x - side * 2.5f * p) * 0.5f, (y - 13.2f * p) * 0.5f, 0.8f + 1.2f * p, 0x5A4014, 0.8f);
+    }
+  }
+  // Traffic and the getaway car, far ones first.
+  for (auto &c : traffic) {
+    c[0] -= (sp - 14) * dt;
+    if (c[0] < 1 && t < 21) c[0] += 80, c[1] = random(2) ? 0.45f : -0.45f;
+  }
+  static const uint32_t TRAFFIC[3] = {0xE0B020, 0xD0D0D8, 0x30A050};
+  float ds[4] = {traffic[0][0], traffic[1][0], traffic[2][0], tgtD};
+  int order[4] = {0, 1, 2, 3};
+  for (int i = 0; i < 4; i++)
+    for (int j = i + 1; j < 4; j++)
+      if (ds[order[j]] > ds[order[i]]) {
+        int s = order[i];
+        order[i] = order[j], order[j] = s;
+      }
+  for (int i : order) {
+    float d = ds[i];
+    if (d < 2.4f || d > 70) continue;
+    float x, y, p;
+    proj(d, i == 3 ? tgtLane : traffic[i][1], x, y, p);
+    if (i == 3) {
+      carBack(x, y, 16 * p, 0xD01818, 0x801010, t > 25);
+      if (bumped >= 2)  // smoke from the dented getaway car
+        for (int k = 0; k < 3; k++) {
+          float a = pmod(tt * 0.8f + k / 3.0f, 1);
+          aaDisc(x - 4 * p + a * 3, y - 9 * p - a * 6, 0.6f + a * 1.5f, 0x707078, (1 - a) * 0.5f);
+        }
+    } else carBack(x, y, 16 * p, TRAFFIC[i], mix8(TRAFFIC[i], 0, 80), false);
+  }
+  // The police car, with its light bar flashing red and blue.
+  float sway = -cNow * 0.8f + (cam - want) * 3, jolt = hit > 0.85f ? 1 : 0;
+  if (turbo > 0) {  // speed streaks rushing out from the distance, and flames
+    for (int k = 0; k < 6; k++) {
+      float side = k & 1 ? 1 : -1, dx = side * (0.9f + (k >> 1) * 0.35f), dy = 0.35f + (k >> 1) * 0.2f;
+      float r = pmod(tt * 40 + k * 7, 22) + 5;
+      aaLine(16 + dx * r, HZ + dy * r, 16 + dx * (r + 5), HZ + dy * (r + 5), 0.2f, 0.35f, 0xFFFFFF, turbo * 0.4f);
+    }
+    for (int i = 0; i < 2; i++) aaDisc(16 + sway + (i ? 4.5f : -4.5f), 31.4f, 0.9f + 0.5f * fsin(tt * 30 + i), 0xFF9020, turbo);
+  }
+  carBack(16 + sway, 31 + jolt, 15, 0x1C2C64, 0x24346E, t > 25.5f);
+  bool flash = (int)(tt * 6) & 1;
+  float lx = 16 + sway, ly = 31 + jolt - 15 * 0.58f - 0.5f;
+  if (t > 1.5f) {
+    blendPx(lx - 1.5f, ly, flash ? 0xFF2020 : 0x501010, 1), blendPx(lx - 0.5f, ly, flash ? 0xFF2020 : 0x501010, 1);
+    blendPx(lx + 0.5f, ly, flash ? 0x102050 : 0x2050FF, 1), blendPx(lx + 1.5f, ly, flash ? 0x102050 : 0x2050FF, 1);
+    softGlow((lx + (flash ? -1 : 1)) * 0.5f, ly * 0.5f, 3.5f, flash ? 0x701010 : 0x102070, 1);
+  }
+  // Sparks.
+  for (auto &s : spark) {
+    if (s[4] <= 0) continue;
+    s[0] += s[2] * dt, s[1] += s[3] * dt, s[3] += 30 * dt, s[4] -= dt * 1.6f;
+    uint8_t k = 255 * clamp01(s[4]);
+    addAA(s[0], s[1], scale(0xFFC040, k, k, k));
+  }
+  if (hit > 0.9f) for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) fb[y][x] = mix8(fb[y][x], 0xFFFFFF, 50);
+  // Pulled over: the whole scene flashes red and blue, and GOTCHA! blinks.
+  if (t > 28.5f) {
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++)
+        if ((x < 16) == flash) fbAdd(x, y, flash ? 0x200000 : 0x000020);
+    if ((int)(tt * 3) & 1) tinyText("GOTCHA!", 3, 2, 0xFFF0A0);
+  }
+  storyFade(LEN);
+}

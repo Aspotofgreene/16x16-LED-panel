@@ -1040,6 +1040,10 @@ uint16_t tinyGlyph(char ch) {
     case 'O': return 075557;
     case '!': return 022202;
     case 'P': return 075744;
+    case 'T': return 072222;
+    case 'C': return 074447;
+    case 'H': return 055755;
+    case 'A': return 025755;
   }
   return 0;
 }
@@ -1060,6 +1064,7 @@ void winText(int y, uint32_t c) {
       if (ROWS[r][x] == '#') setPx(2 + x, y + r, c);
 }
 
+void fxPursuit32();  // in calm.h
 // ---- Turbo Road: countdown, weave through traffic, take the trophy --------
 const char *const RACE_CAR[] = {"YRY", "RCR", "RRR", "RRR"};
 const char *const RACE_TRAFFIC[] = {"BBB", "BCB", "BBB", "RBR"};
@@ -2588,7 +2593,7 @@ void fxBark() {
   storyFade(LEN);
 }
 
-bool isStory(uint8_t fx) { return (fx >= FX_GARDEN && fx <= FX_SNOWMAN) || (fx >= FX_HATCH && fx <= FX_BARK); }
+bool isStory(uint8_t fx) { return (fx >= FX_GARDEN && fx <= FX_SNOWMAN) || (fx >= FX_HATCH && fx <= FX_BARK) || fx == FX_PURSUIT; }
 
 // ---- Dream: a never-ending series of random generative patterns ------------
 struct DreamRecipe {
