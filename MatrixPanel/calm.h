@@ -2280,12 +2280,12 @@ void fxBreathe() {
 // in canvas pixels (pixel i spans i..i+1).
 // Per kind: length, height, tail share, dorsal fin, anal fin, speed, forked tail.
 static const float TANK_KIND[6][7] = {
-  {5, 1.8f, 0.3f, 0.35f, 0.25f, 5, 1},         // neon tetra
-  {9.5f, 4.6f, 0.42f, 1.3f, 0.7f, 3.2f, 1},     // goldfish
-  {7, 4.4f, 0.28f, 3.4f, 3.4f, 2.2f, 0},        // angelfish
-  {10.5f, 4.4f, 0.27f, 0.9f, 1.1f, 2.6f, 0},    // blue gourami
-  {4.6f, 1.6f, 0.42f, 0.5f, 0.2f, 4.5f, 0},     // guppy
-  {8.5f, 2.6f, 0.26f, 0.7f, 0.35f, 3, 1},       // clown loach
+  {6.5f, 2.3f, 0.3f, 0.45f, 0.3f, 5.5f, 1},    // neon tetra
+  {12, 5.8f, 0.42f, 1.6f, 0.9f, 3.6f, 1},       // goldfish
+  {9, 5.6f, 0.28f, 4.2f, 4.2f, 2.6f, 0},        // angelfish
+  {13, 5.4f, 0.27f, 1.1f, 1.4f, 3, 0},          // blue gourami
+  {6, 2.1f, 0.42f, 0.6f, 0.25f, 5, 0},          // guppy
+  {10.5f, 3.2f, 0.26f, 0.9f, 0.45f, 3.4f, 1},   // clown loach
 };
 inline float tankSand(float x) { return 26.6f + 0.9f * fsin(x * 0.31f) + 0.5f * fsin(x * 0.77f + 1); }
 // Quick blend of a toward b by k/256.
@@ -2295,7 +2295,7 @@ inline uint32_t mix8(uint32_t a, uint32_t b, int k) {
   return ((((a & 0xFF00FF) * (256 - k) + (b & 0xFF00FF) * k) >> 8) & 0xFF00FF) |
          ((((a & 0xFF00) * (256 - k) + (b & 0xFF00) * k) >> 8) & 0xFF00);
 }
-inline uint32_t tankWater(float y) { return lerpColor(0x22909C, 0x0A3E4A, clamp01(y / 30)); }
+inline uint32_t tankWater(float y) { return lerpColor(0x167480, 0x05262E, clamp01(y / 30)); }
 
 struct TankFish {
   float x, y, tx, ty, face, ph, ox, oy, rest;
@@ -2311,8 +2311,9 @@ struct TankFish {
 
 void TankFish::aim() {
   float L = TANK_KIND[kind][0];
-  tx = rnd(1.5f + L * 0.5f, 30.5f - L * 0.5f);
-  ty = kind == 5 ? rnd(23.6f, 24.8f) : kind == 0 ? rnd(6, 17) : kind == 2 ? rnd(8, 17) : rnd(4, 20);
+  // Now and then it swims right out of the tank's view, and later comes back.
+  tx = random(10) < 3 ? (random(2) ? -L * 0.8f : W + L * 0.8f) : rnd(1.5f + L * 0.4f, 30.5f - L * 0.4f);
+  ty = kind == 5 ? rnd(23.2f, 24.2f) : kind == 0 ? rnd(5, 18) : kind == 2 ? rnd(8, 17) : rnd(4, 19);
   rest = random(10) < 3 ? rnd(0.6f, 2.5f) : 0;  // sometimes it hovers a while
 }
 
@@ -2365,8 +2366,8 @@ uint32_t TankFish::paint(float b, float vn, bool fin, float t) {
     case 0:  // neon tetra: dark back, electric blue stripe, red rear belly
       if (fin) return 0x6A7E8C;
       if (vn < -0.45f) return 0x324454;
-      if (vn < 0.15f) return b > 0 ? 0x20D8FF : 0x1C7898;
-      return b < 0.55f ? 0xF01430 : 0xC8D0D8;
+      if (vn < 0.15f) return b > 0 ? 0x40F4FF : 0x2490B8;
+      return b < 0.55f ? 0xFF1838 : 0xE0E6EC;
     case 1:  // goldfish
       if (fin) return 0xFF8228;
       return lerpColor(0xE04A04, 0xFFC050, k * k);
@@ -2379,12 +2380,12 @@ uint32_t TankFish::paint(float b, float vn, bool fin, float t) {
     case 3: {  // blue gourami, with a dark spot and a shimmer
       if (fin) return 0x3466B0;
       if (fabsf(b - 0.38f) < 0.08f && fabsf(vn) < 0.35f) return 0x10284A;
-      uint32_t c = lerpColor(0x1C4CA0, 0x88C0EC, k);
+      uint32_t c = lerpColor(0x2C68D8, 0xA8DCFF, k);
       return lerpColor(c, 0x58D0F0, 0.3f * (0.5f + 0.5f * fsin(b * 9 + t * 1.5f)));
     }
     case 4:  // guppy: plain body, big bright tail
-      if (fin) return b < 0 ? (ox > 0 ? 0xFF2868 : 0x2890FF) : 0x9098A8;
-      return lerpColor(0x8890A0, 0xD8DCE4, k);
+      if (fin) return b < 0 ? (ox > 0 ? 0xFF3070 : 0xFFB020) : 0xA8B0C0;
+      return lerpColor(0xA8B0C0, 0xF0F2F6, k);
     default: {  // clown loach: orange with three black bands, red fins
       if (fin) return 0xE82814;
       static const float BAND[3] = {0.82f, 0.5f, 0.16f};
@@ -2400,7 +2401,7 @@ void TankFish::draw(float t) {
   float L = K[0], Hh = K[1] * 0.5f, bs = -1 + 2 * K[2];
   float sx = max(0.2f, fabsf(face)) * L * 0.5f;  // narrower while it turns toward us
   float dir = face >= 0 ? 1 : -1, beat = 0.8f + 0.2f * fsin(ph), cy = y + 0.25f * fsin(ph * 0.5f);
-  float hz = depth == 0 ? 0.45f : depth == 1 ? 0.12f : 0;  // farther fish fade into the water
+  float hz = depth == 0 ? 0.25f : 0;  // farther fish fade into the water
   float finA = kind == 2 || kind == 4 ? 0.8f : 0.55f;
   uint32_t water = tankWater(cy);
   int x0 = floorf(x - sx - 1), x1 = ceilf(x + sx + 1);
@@ -2431,6 +2432,7 @@ void TankFish::draw(float t) {
       float vn = constrain((py + 0.5f - cy) * ih, -1.0f, 1.0f);
       float wb = body, wf = fin * finA;
       uint32_t c = body ? paint(b, vn, false, t) : paint(b, vn, true, t);
+      if (body && L > 7 && fabsf(vn) > 0.7f) c = mix8(c, 0x000000, (fabsf(vn) - 0.7f) * 300);  // a darker rim sets it off from the water
       if (body && fin) c = mix8(c, paint(b, vn, true, t), 256 * wf / (wb + wf));
       fb[py][px] = mix8(fb[py][px], mix8(c, water, HZ), (wb + wf) * 28.45f);
     }
@@ -2461,7 +2463,7 @@ void fxFish32() {
   for (int i = 0; i < 12; i++) {
     TankFish &f = fish[i];
     if (f.follow) {  // the neons keep together, each a little loose
-      f.tx = constrain(fish[0].x + f.ox + 1.5f * fsin(t * 0.4f + i), 3.0f, 29.0f);
+      f.tx = fish[0].x + f.ox + 1.5f * fsin(t * 0.4f + i);
       f.ty = constrain(fish[0].y + f.oy + 0.8f * fsin(t * 0.5f + i * 2), 3.0f, 21.0f);
     }
     f.swim(dt);
@@ -2524,7 +2526,7 @@ void fxFish32() {
   for (int x = 0; x < W; x++) edge[x] = 256 * 0.35f * sqf((x - 15.5f) / 16);  // darker toward the corners
   for (int y = 0; y < H; y++) {
     uint32_t wc = tankWater(y);
-    float rowK = clamp01(1 - y / 27.0f) * 0.4f * 256;
+    float rowK = clamp01(1 - y / 27.0f) * 0.28f * 256;
     for (int x = 0; x < W; x++) fb[y][x] = mix8(mix8(wc, 0x9AE8EC, rq[2 * x + y] * rowK), 0x04202A, edge[x]);
   }
   // Surface ripples catching the light.
@@ -2554,7 +2556,7 @@ void fxFish32() {
   };
   // Far plants, hazy against the back glass.
   static const float BACK[][3] = {{9, 17, 0.05f}, {12, 21, -0.04f}, {15.5f, 14, 0.08f}, {19, 19, -0.06f}, {22, 15, 0.03f}};
-  for (int i = 0; i < 5; i++) blade(BACK[i][0], BACK[i][1], BACK[i][2], i * 1.7f, 1.3f, 0x145040, 0x2A7058, 0.55f);
+  for (int i = 0; i < 5; i++) blade(BACK[i][0], BACK[i][1], BACK[i][2], i * 1.7f, 1.3f, 0x123E34, 0x205848, 0.45f);
   // Sand and gravel, with dancing caustic light.
   for (int y = 24; y < H; y++)
     for (int x = 0; x < W; x++) {
