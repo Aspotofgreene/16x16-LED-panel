@@ -147,7 +147,175 @@ void fxGarden() {
 // ---- Rocket: countdown, launch, a trip past a planet, landing on the moon --
 const char *const ROCKET[] = {"..R..", ".RRR.", ".WWW.", ".WBW.", ".WWW.", ".WWW.", "RWWWR", "R...R"};
 
+// Draws pixel art one canvas pixel per character (for 32x32 sprites).
+void drawPix(const char *const *rows, int n, int ox, int oy, const Ink *pal) {
+  for (int y = 0; y < n; y++)
+    for (int x = 0; rows[y][x]; x++)
+      for (const Ink *p = pal; p->k; p++)
+        if (p->k == rows[y][x]) {
+          setPx(ox + x, oy + y, p->c);
+          break;
+        }
+}
+
+// The Rocket story at full 32x32 detail.
+const char *const ROCKET32[] = {
+  ".....R.....", "....RRR....", "....RrR....", "...RRRrR...", "...WWWWS...", "..WWWWWWS..",
+  "..WWGGGWS..", "..WGBLBGS..", "..WGBBBGS..", "..WWGGGWS..", "..WWWWWWS..", "..RRRRRrr..",
+  "..WWWWWWS..", ".RWWWWWWSR.", "RRWWWWWWSrr", "RR.WWWWS.rr", "R...NNN...r",
+};
+const char *const SPACEMAN[] = {".HH.", "HVVH", "HHHH", "BHHB", ".HH.", ".H.H"};
+void fxRocket32() {
+  const float LEN = 26;
+  static float scroll;
+  static uint8_t starX[42], starY[42];
+  if (storyStart(LEN)) {
+    scroll = 0;
+    for (int i = 0; i < 42; i++) starX[i] = random(32), starY[i] = random(32);
+  }
+  float t = storyT;
+  float speed = t < 5.9f ? 0 : t < 15 ? min(14.0f, (t - 5.9f) * 8) : 14 * (1 - seg(15, 18.5f));
+  scroll += speed * 2 * sdt();
+  for (int y = 0; y < 32; y++) {
+    uint32_t c = lerpColor(0x01020C, 0x08082A, y / 31.0f);
+    for (int x = 0; x < 32; x++) fb[y][x] = c;
+  }
+  // Stars in three layers: near ones stream past faster, and streak at speed.
+  for (int i = 0; i < 42; i++) {
+    int z = i % 3;
+    float sy = fmodf(starY[i] + scroll * (0.25f + 0.4f * z), 32);
+    float tw = 0.7f + 0.3f * fsin(tsec * (2 + z) + i * 1.7f);
+    uint8_t v = (50 + 70 * z) * tw;
+    setPx(starX[i], sy, rgb(v, v, v + 25));
+    if (z == 2 && speed > 6)
+      for (int k = 1; k <= (int)(speed / 5); k++) mixPx(starX[i], (int)sy - k, rgb(v, v, v + 25), 0.5f / k);
+  }
+  // A ringed, banded planet drifts past.
+  if (t > 9.5f && t < 15) {
+    float pcx = 7, pcy = -10 + (t - 9.5f) * 9;
+    auto ring = [&](bool front) {
+      for (int k = 0; k < 120; k++) {
+        float a = k * 0.0524f, sa = fsin(a);
+        if ((sa > 0) != front) continue;
+        addAA(pcx + 10.5f * fcos(a) - 0.5f, pcy + 2.4f * sa + 3 * fcos(a) * 0.3f - 0.5f, sa > 0 ? 0x8A7050 : 0x40342A);
+      }
+    };
+    ring(false);
+    for (int y = pcy - 6; y <= pcy + 6; y++)
+      for (int x = 0; x <= 13; x++) {
+        float dx = x + 0.5f - pcx, dy = y + 0.5f - pcy, d = sqrtf(dx * dx + dy * dy);
+        if (d > 5.6f) continue;
+        uint32_t c = lerpColor(0xB06A28, 0xE8C080, 0.5f + 0.5f * fsin(dy * 1.4f + 0.5f));
+        c = lerpColor(c, 0x201008, constrain((dx + dy * 0.3f) / 7 + 0.15f, 0.0f, 0.85f));
+        mixPx(x, y, c, constrain(5.6f - d, 0.0f, 1.0f));
+      }
+    ring(true);
+  }
+  // Earth hangs in the moon's sky.
+  if (t > 16) {
+    float v = seg(16, 18);
+    for (int y = 2; y < 11; y++)
+      for (int x = 2; x < 11; x++) {
+        float dx = x - 5.5f, dy = y - 5.5f, d = sqrtf(dx * dx + dy * dy);
+        if (d > 4) continue;
+        uint32_t c = fwHash(x / 2 * 7 + y / 2 * 13 + 2600) > 0.72f ? 0x309838 : 0x1848D0;
+        if ((y == 3 || y == 7) && fwHash(x + y * 3 + 2700) > 0.5f) c = 0xE0E8F0;  // clouds
+        c = lerpColor(c, 0x020410, constrain((dx - dy) / 7, 0.0f, 0.8f));
+        mixPx(x, y, c, v * constrain(4 - d, 0.0f, 1.0f));
+      }
+  }
+  // The launch pad, gantry and countdown lights, which drop away as we climb.
+  int g = roundf(scroll);
+  if (g < 10) {
+    for (int y = 28 + g; y < 32; y++)
+      for (int x = 0; x < 32; x++) setPx(x, y, y == 28 + g ? 0x585858 : (x / 4 + y) % 2 ? 0x383838 : 0x303030);
+    for (int y = 5; y < 28; y++) {
+      setPx(23, y + g, 0x606060), setPx(27, y + g, 0x505050);
+      int k = (y + 40) % 4;
+      setPx(24 + k % 3, y + g, 0x404040);
+      setPx(26 - k % 3, y + g, 0x383838);
+    }
+    for (int x = 23; x < 28; x++) setPx(x, 5 + g, 0x707070);
+    if (t < 3.2f)
+      for (int x = 20; x < 23; x++) setPx(x, 15 + g, 0x707070);  // the arm, until it swings clear
+    for (int i = 0; i < 3; i++) {
+      uint32_t c = t > 3.2f ? 0x00FF40 : t > 0.8f + i * 0.8f ? 0xFF1000 : 0x300000;
+      for (int k = 0; k < 4; k++) setPx(29 + k % 2, 8 + i * 5 + k / 2 + g, c);
+    }
+  }
+  // The moon's cratered surface rises to meet the rocket.
+  float moonTop = lerpf(34, 26, ease(seg(15, 18.5f)));
+  if (t > 15)
+    for (int x = 0; x < 32; x++) {
+      int top = ceilf(moonTop + 0.008f * (x - 16) * (x - 16));
+      for (int y = max(0, top); y < 32; y++) {
+        uint32_t c = y == top ? 0xA0A0A8 : lerpColor(0x808088, 0x505058, (y - top) / 6.0f);
+        static const float CR[][3] = {{5, 2.5f, 2.2f}, {25, 3.5f, 2.8f}, {15, 5, 1.6f}};
+        for (auto &cr : CR) {
+          float dx = (x - cr[0]) / cr[2], dy = (y - top - cr[1]) / (cr[2] * 0.45f);
+          if (dx * dx + dy * dy < 1) c = dy > 0.4f ? 0x9A9AA2 : 0x404048;
+        }
+        setPx(x, y, c);
+      }
+    }
+  // Where the rocket is.
+  float ry = t < 4.5f ? 11 : max(4.0f, 11 - 3 * (t - 4.5f) * (t - 4.5f));
+  if (t > 15) ry = lerpf(4, moonTop - 17.5f, ease(seg(15, 18.5f)));
+  int rx = 11, ryi = roundf(ry);
+  // The exhaust: a white-hot core in a flickering orange plume.
+  bool firing = (t > 3.5f && t < 15) || (t > 15 && t < 18.3f);
+  if (firing) {
+    float len = t < 4.5f ? 4 + 3 * seg(3.5f, 4.5f) : t > 15 ? 3 + 2 * fsin(t * 31) : 8 + 2.5f * fsin(t * 23) + 1.5f * fsin(t * 37);
+    for (int k = 0; k < len + 1; k++) {
+      float f = k / len, w = 1.8f * (1 - f * 0.8f) + 0.3f * fsin(t * 40 + k);
+      for (int x = rx + 2; x <= rx + 8; x++) {
+        float dx = fabsf(x + 0.5f - (rx + 5.5f));
+        if (dx > w + 0.5f) continue;
+        float core = (1 - f) * (1 - dx / (w + 0.5f));
+        uint32_t c = core > 0.55f ? 0xFFFFD0 : core > 0.3f ? 0xFFC030 : core > 0.12f ? 0xFF6010 : 0xC02008;
+        mixPx(x, ryi + 17 + k, c, constrain((w + 0.5f - dx) * 1.5f, 0.0f, 1.0f) * (f > 1 ? 0 : 1));
+      }
+    }
+    softGlow((rx + 5.5f) / 2 - 0.25f, (ryi + 19) / 2.0f, 3, 0x601800, 0.8f);
+  }
+  // Smoke billows out across the pad at liftoff.
+  if (t > 3.5f && t < 8) {
+    float sp = seg(3.5f, 6);
+    uint8_t v = 130 * (1 - seg(6, 8));
+    for (int i = 0; i < 8; i++) {
+      float u = (i - 3.5f) / 3.5f;
+      disc((16 + u * 13 * sp) / 2, (27.5f + g - (1 - fabsf(u)) * 2 * sp) / 2, 0.9f + 1.1f * sp, rgb(v, v, v + 6));
+    }
+  }
+  static const Ink RKT[] = {{'R', 0xE01818}, {'r', 0x901010}, {'W', 0xE0E0E8}, {'S', 0x8888A0}, {'G', 0x606070},
+                            {'B', 0x2060FF}, {'L', 0xA0D0FF}, {'N', 0x505060}, {0, 0}};
+  static const Ink OPEN[] = {{'R', 0xE01818}, {'r', 0x901010}, {'W', 0xE0E0E8}, {'S', 0x8888A0}, {'G', 0x606070},
+                             {'B', 0x080808}, {'L', 0x181818}, {'N', 0x505060}, {0, 0}};
+  drawPix(ROCKET32, 17, rx, ryi, t > 19 ? OPEN : RKT);
+  // An astronaut hops out and plants a flag.
+  if (t > 19.5f) {
+    float ax = lerpf(19, 22.5f, ease(seg(19.5f, 20.7f)));
+    if (t > 21.8f) ax = 22.5f + 0.6f * fsin((t - 21.8f) * 2);
+    float hop = fabsf(fsin(t * 4)) * 3;
+    int ay = roundf(moonTop - 6 - hop);
+    static const Ink SUIT[] = {{'H', 0xF0F0F0}, {'V', 0xD09020}, {'B', 0xA0A0A8}, {0, 0}};
+    drawPix(SPACEMAN, 6, roundf(ax), ay, SUIT);
+    float pole = ease(seg(20.7f, 21.6f)) * 9;
+    int fy = roundf(moonTop) - 1;
+    for (int i = 0; i < roundf(pole); i++) setPx(27, fy - i, 0xA0A0A0);
+    if (pole > 8.5f)
+      for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) {
+          int wy = fy - 8 + y + (int)(1.2f * fsin(t * 4 - x * 0.9f) * x / 4 + 0.5f);
+          uint32_t c = x < 2 && y < 2 ? 0x2040FF : (y % 2 ? 0xFFFFFF : 0xFF1020);
+          setPx(28 + x, wy, c);
+        }
+  }
+  storyFade(LEN);
+}
+
 void fxRocket() {
+  if (S > 1) return fxRocket32();
   const float LEN = 26;
   static float scroll;
   static uint8_t starX[20], starY[20];

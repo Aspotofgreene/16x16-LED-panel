@@ -442,7 +442,9 @@ void CodeDrop::reset(bool anywhere) {
   CodeDrop &r = *this;
   int z = random(10) < 5 ? 0 : random(10) < 7 ? 1 : 2;  // half far, then middle, a few near
   r.z = z, r.x = random(W - (z == 2 ? 1 : 0));
-  r.len = z == 0 ? random(5, 9) : z == 1 ? random(9, 15) : random(15, 24);
+  // Tails vary a lot: some drops are short flickers, others long streaks.
+  int lo = z == 0 ? 2 : z == 1 ? 3 : 5, hi = z == 0 ? 14 : z == 1 ? 24 : 32;
+  r.len = random(10) < 3 ? random(lo, lo + 4) : random(lo + 3, hi);
   r.v = (z == 0 ? rnd(5, 8) : z == 1 ? rnd(10, 15) : rnd(20, 28));
   r.y = anywhere ? rnd(0, H + r.len) : -rnd(0, 12);
 }
@@ -1705,7 +1707,7 @@ bool fxHiRes(uint8_t e) {
     case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
     case FX_SANDGARDEN: case FX_HOURGLASS: case FX_BREATHEGUIDE:
     case FX_HALLOWEEN: case FX_SNOW: case FX_HEARTS: case FX_NEWYEAR: case FX_BIRTHDAY: case FX_ANNIVERSARY:
-    case FX_DREAM: case FX_VOLCANO:
+    case FX_DREAM: case FX_VOLCANO: case FX_ROCKET:
       return true;
     default: return false;
   }
