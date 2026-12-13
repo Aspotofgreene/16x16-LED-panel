@@ -2408,7 +2408,7 @@ void TankFish::draw(float t) {
   uint32_t water = tankWater(cy);
   int x0 = floorf(x - sx - 1), x1 = ceilf(x + sx + 1);
   int y0 = floorf(cy - Hh - K[3] - 1), y1 = ceilf(cy + Hh * 1.1f + K[4] + 1);
-  int HZ = hz * 256;
+  int HOR = hz * 256;
   for (int px = max(0, x0); px <= min(W - 1, x1); px++) {
     float col[3][5], lo = 99, hi = -99;
     for (int i = 0; i < 3; i++) {
@@ -2436,7 +2436,7 @@ void TankFish::draw(float t) {
       uint32_t c = body ? paint(b, vn, false, t) : paint(b, vn, true, t);
       if (body && L > 7 && fabsf(vn) > 0.7f) c = mix8(c, 0x000000, (fabsf(vn) - 0.7f) * 300);  // a darker rim sets it off from the water
       if (body && fin) c = mix8(c, paint(b, vn, true, t), 256 * wf / (wb + wf));
-      fb[py][px] = mix8(fb[py][px], mix8(c, water, HZ), (wb + wf) * 28.45f);
+      fb[py][px] = mix8(fb[py][px], mix8(c, water, HOR), (wb + wf) * 28.45f);
     }
   }
   if (L >= 6 && fabsf(face) > 0.45f) {  // the eye
@@ -3067,7 +3067,7 @@ void carBack(float cx, float by, float w, uint32_t body, uint32_t roof, bool bra
 }
 
 void fxPursuit32() {
-  const float LEN = 34, HZ = 12;
+  const float LEN = 34, HOR = 12;
   static float pos, bg, cam, traffic[3][2], spark[12][5];
   static uint8_t bumped;
   if (storyStart(LEN)) {
@@ -3105,7 +3105,7 @@ void fxPursuit32() {
   cam += constrain(want - cam, -0.9f * dt, 0.9f * dt);
 
   // Dusk sky with a few stars, and a city skyline that slides on the bends.
-  for (int y = 0; y < HZ; y++) {
+  for (int y = 0; y < HOR; y++) {
     uint32_t c = y < 7 ? lerpColor(0x080A2A, 0x4A1E58, y / 6.0f) : lerpColor(0x4A1E58, 0xE0602A, (y - 6) / 5.0f);
     for (int x = 0; x < W; x++) fb[y][x] = c;
   }
@@ -3115,9 +3115,9 @@ void fxPursuit32() {
     float fx = x + bg * 0.5f;
     int bx = (int)floorf(fx / 5);
     int h = 4 + fwHash(bx * 5 + 940) * 6;
-    for (int y = (int)HZ - h; y < HZ; y++) {
+    for (int y = (int)HOR - h; y < HOR; y++) {
       bool win = ((int)floorf(fx) % 2) && !(y % 2) && fwHash(bx * 17 + y * 5 + (int)floorf(fx) + 950) > 0.8f;
-      setPx(x, y, win ? 0x806848 : mix8(0x2E2252, 0x5A2C5C, (y - HZ + h) * 256 / h));
+      setPx(x, y, win ? 0x806848 : mix8(0x2E2252, 0x5A2C5C, (y - HOR + h) * 256 / h));
     }
   }
   // Near buildings: dark blocks with gaps between them, rows of lit windows,
@@ -3129,17 +3129,17 @@ void fxPursuit32() {
     if (o >= wide) continue;
     int h = 2 + fwHash(bx * 3 + 981) * 6.99f;
     bool warm = fwHash(bx + 985) > 0.4f;
-    for (int y = (int)HZ - h; y < HZ; y++) {
-      bool win = (o % 2 == 0) && (y % 2) && y < HZ - 1 && fwHash(bx * 31 + y * 7 + o + 990) > 0.45f;
-      setPx(x, y, win ? (warm ? 0xF0C060 : 0x90C8F0) : y == HZ - h ? 0x1E1838 : 0x0E0C1E);
+    for (int y = (int)HOR - h; y < HOR; y++) {
+      bool win = (o % 2 == 0) && (y % 2) && y < HOR - 1 && fwHash(bx * 31 + y * 7 + o + 990) > 0.45f;
+      setPx(x, y, win ? (warm ? 0xF0C060 : 0x90C8F0) : y == HOR - h ? 0x1E1838 : 0x0E0C1E);
     }
-    if (h >= 7 && o == 0) setPx(x, (int)HZ - h - 1, pmod(tt + bx * 0.37f, 1.4f) < 0.5f ? 0xFF2010 : 0x300808);
+    if (h >= 7 && o == 0) setPx(x, (int)HOR - h - 1, pmod(tt + bx * 0.37f, 1.4f) < 0.5f ? 0xFF2010 : 0x300808);
   }
   // The road, row by row into the distance, with stripes that rush past:
   // a lighter surface, solid white edge lines and a dashed centre line.
   auto centre = [&](float p) { return 16 + cNow * 11 * sqf(1 - p) - cam * 30 * p; };
-  for (int y = HZ; y < H; y++) {
-    float p = (y - HZ + 0.5f) / (H - HZ), z = 3 / p, half = 30 * p, cx = centre(p);
+  for (int y = HOR; y < H; y++) {
+    float p = (y - HOR + 0.5f) / (H - HOR), z = 3 / p, half = 30 * p, cx = centre(p);
     bool band = (int)floorf((pos + z) * 0.5f) & 1;
     float fog = sqf(sqf(1 - p)) * 0.5f, edge = max(0.55f, 0.9f * p);
     for (int x = 0; x < W; x++) {
@@ -3156,7 +3156,7 @@ void fxPursuit32() {
   }
   // Where something at distance d and lane (-1..1) shows on screen.
   auto proj = [&](float d, float lane, float &x, float &y, float &p) {
-    p = 3 / d, y = HZ + p * (H - HZ) - 0.5f, x = centre(p) + lane * 30 * p;
+    p = 3 / d, y = HOR + p * (H - HOR) - 0.5f, x = centre(p) + lane * 30 * p;
   };
   // Street lamps along both sides.
   for (int k = (int)(pos / 14) + 5; k > (int)(pos / 14); k--) {
@@ -3204,7 +3204,7 @@ void fxPursuit32() {
     for (int k = 0; k < 6; k++) {
       float side = k & 1 ? 1 : -1, dx = side * (0.9f + (k >> 1) * 0.35f), dy = 0.35f + (k >> 1) * 0.2f;
       float r = pmod(tt * 40 + k * 7, 22) + 5;
-      aaLine(16 + dx * r, HZ + dy * r, 16 + dx * (r + 5), HZ + dy * (r + 5), 0.2f, 0.35f, 0xFFFFFF, turbo * 0.4f);
+      aaLine(16 + dx * r, HOR + dy * r, 16 + dx * (r + 5), HOR + dy * (r + 5), 0.2f, 0.35f, 0xFFFFFF, turbo * 0.4f);
     }
     for (int i = 0; i < 2; i++) aaDisc(16 + sway + (i ? 4.5f : -4.5f), 31.4f, 0.9f + 0.5f * fsin(tt * 30 + i), 0xFF9020, turbo);
   }

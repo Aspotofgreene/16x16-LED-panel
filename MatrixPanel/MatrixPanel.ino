@@ -41,6 +41,11 @@ inline float fsin(float x) {
 inline float fcos(float x) { return fsin(x + 1.5707963f); }
 
 // ---- Hardware ---------------------------------------------------------------
+#if CONFIG_IDF_TARGET_ESP32S3
+#define RMT_BLOCKS RMT_MEM_NUM_BLOCKS_4
+#else
+#define RMT_BLOCKS RMT_MEM_NUM_BLOCKS_2  // e.g. the ESP32-C6 has smaller RMT memory
+#endif
 #define LED_PIN        4      // matrix DIN
 #define PW             16     // one panel is PW x PW
 #define MAXN           32     // the biggest canvas: four panels in a square
@@ -219,7 +224,7 @@ void ledShow() {
     if (!ledBits) return;
   }
   if (!ledRmtReady) {
-    ledRmtReady = rmtInit(LED_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_4, 10000000);  // 0.1 us ticks
+    ledRmtReady = rmtInit(LED_PIN, RMT_TX_MODE, RMT_BLOCKS, 10000000);  // 0.1 us ticks
     if (!ledRmtReady) return;
   }
   const uint8_t *px = strip.getPixels();  // already in the LEDs' GRB order
