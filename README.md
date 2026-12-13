@@ -28,7 +28,9 @@ esptool.py --chip esp32s3 write_flash 0x0 firmware/MatrixPanel-esp32s3-merged.bi
 or with a browser-based ESP flasher (Chrome/Edge), using offset 0x0.
 
 For an ESP32-C6 board use `firmware/MatrixPanel-esp32c6-merged.bin` the same
-way (`--chip esp32c6`). It uses the "Minimal SPIFFS (1.9MB APP with OTA)" layout.
+way (`--chip esp32c6`). Both use the "Minimal SPIFFS (1.9MB APP with OTA)" layout.
+A panel still on the older default layout needs this USB flash once before
+web updates with these files will fit.
 
 ## Updating a panel without a cable
 
@@ -52,7 +54,7 @@ keeps its settings. It restarts by itself when it's done.
    - USB CDC On Boot: **Enabled**
    - Flash Size: **4MB**
    - PSRAM: **Enabled** (required)
-   - Partition Scheme: **Default 4MB with spiffs**
+   - Partition Scheme: **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)** (needed for updates from the web page)
 4. Pick the board's port and click **Upload**. If it won't connect, hold the
    **BOOT** button while plugging the board in, then try again.
 
