@@ -259,7 +259,7 @@ $('#scan').onclick=async()=>{$('#scan').textContent='Scanning...';try{const l=aw
 $('#ssids').onchange=e=>{if(e.target.value)$('#ssid').value=e.target.value};
 $('#wsave').onclick=async()=>{const ssid=$('#ssid').value.trim();if(!ssid){alert('Choose or type a network name.');return}
   await post('/api/wifi',{ssid,pass:$('#pass').value});
-  alert('Saved. The panel is restarting and will scroll its new address. Reconnect your phone to your normal Wi-Fi and open http://matrix.local')};
+  alert('Saved. The panel is restarting and will scroll its new address. Reconnect your phone to your normal Wi-Fi and open http://)rawliteral" HOSTNAME R"rawliteral(.local')};
 function testPattern(){const out=[];for(let i=0;i<256;i++){const x=i%16,y=i>>4;out.push(i==0?'#ffffff':y==0?'#ff0000':x==0?'#00ff00':'#000000')}setAll(out)}
 const testNow=()=>S.panels==4?set({tiletest:1}):testPattern();
 $('#test').onclick=testNow;

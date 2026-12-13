@@ -1,9 +1,9 @@
 // Matrix Panel firmware for a 16x16 WS2812B matrix on an ESP32-S3.
 // Effects, clock, scrolling text and pixel art, controlled from a phone web page.
 //
-// First boot: join the Wi-Fi hotspot "Matrix-Panel" on your phone, the control
+// First boot: join the Wi-Fi hotspot "Matrix-Panel" ("Matrix-Panel-2" on the C6) on your phone, the control
 // page opens automatically (or browse to http://192.168.4.1). Enter your home
-// Wi-Fi under Settings. After that, open http://matrix.local (or the IP address
+// Wi-Fi under Settings. After that, open http://matrix.local (http://matrix2.local on the C6) (or the IP address
 // that scrolls across the panel at startup).
 
 #include <WiFi.h>
@@ -15,6 +15,15 @@
 #include <Adafruit_GFX.h>
 #include <time.h>
 #include <esp_task_wdt.h>
+// Each board gets its own names so two panels can share a Wi-Fi network:
+// the ESP32-S3 is "matrix", the ESP32-C6 is "matrix2".
+#if CONFIG_IDF_TARGET_ESP32C6
+#define AP_NAME        "Matrix-Panel-2"
+#define HOSTNAME       "matrix2"
+#else
+#define AP_NAME        "Matrix-Panel"
+#define HOSTNAME       "matrix"
+#endif
 #include "webpage.h"
 
 // ---- Fast maths ---------------------------------------------------------------
@@ -61,8 +70,6 @@ inline float fcos(float x) { return fsin(x + 1.5707963f); }
 
 // Small boards with chip antennas often fail to broadcast at full power.
 #define TX_POWER       WIFI_POWER_8_5dBm
-#define AP_NAME        "Matrix-Panel"
-#define HOSTNAME       "matrix"
 #define IMG_SLOTS      8
 #define IMG_BYTES      (NUM_LEDS * 3)
 #define LIVE_SLOT      255
