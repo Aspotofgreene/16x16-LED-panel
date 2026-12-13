@@ -27,6 +27,22 @@ esptool.py --chip esp32s3 write_flash 0x0 firmware/MatrixPanel-esp32s3-merged.bi
 
 or with a browser-based ESP flasher (Chrome/Edge), using offset 0x0.
 
+For an ESP32-C6 board use `firmware/MatrixPanel-esp32c6-merged.bin` the same
+way (`--chip esp32c6`). It uses the "Minimal SPIFFS (1.9MB APP with OTA)" layout.
+
+## Updating a panel without a cable
+
+Once a panel is running this firmware, open its control page, go to
+**Settings → Firmware update**, choose the update file for its chip and tap
+**Install update**:
+
+- ESP32-S3: `firmware/MatrixPanel-esp32s3-update.bin`
+- ESP32-C6: `firmware/MatrixPanel-esp32c6-update.bin`
+
+Use the `-update.bin` files here, not the `-merged.bin` ones. The panel checks
+the file before switching to it, refuses a file meant for the other chip, and
+keeps its settings. It restarts by itself when it's done.
+
 ## Option 2: build it with the Arduino IDE
 
 1. In **Boards Manager**, install **esp32 by Espressif Systems**.

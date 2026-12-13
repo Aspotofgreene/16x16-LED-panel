@@ -118,6 +118,13 @@ small{color:var(--mut)}
   <label class="chk"><input type="checkbox" id="serp"> Zigzag wiring (most 16x16 panels)</label>
   <p><button id="test">Test pattern</button></p>
  </div>
+ <div class="card"><h3>Firmware update</h3>
+  <small>Installed: )rawliteral" FW_INFO R"rawliteral(. To install new animations, choose the update file (.bin) for this board and tap Install. Keep the panel plugged in until it restarts.</small>
+  <input type="file" id="fwfile" accept=".bin" style="margin-top:8px">
+  <p><button id="fwgo">Install update</button></p>
+  <progress id="fwbar" max="100" value="0" style="width:100%;display:none"></progress>
+  <small id="fwmsg"></small>
+ </div>
  <div class="card"><h3>Rotation</h3>
   <small>Turn the picture to match how the panel is hung.</small>
   <label>Rotate picture</label>
@@ -254,6 +261,15 @@ $('#load').onclick=async()=>{const s=$('#slot').value,t=await (await fetch('/api
 $('#save').onclick=async()=>{const r=await post('/api/save',{slot:$('#slot').value,d:hex()});S=await r.json();render();alert('Saved.')};
 
 // ---- Settings ----
+$('#fwgo').onclick=()=>{const f=$('#fwfile').files[0],m=$('#fwmsg'),bar=$('#fwbar'),b=$('#fwgo');
+  if(!f){alert('Choose the .bin update file first.');return}
+  if(!confirm('Install '+f.name+'? The panel restarts when it is done.'))return;
+  const fd=new FormData();fd.append('fw',f,f.name);const x=new XMLHttpRequest();
+  b.disabled=true;bar.style.display='';bar.value=0;m.textContent='Uploading...';
+  x.upload.onprogress=e=>{if(e.lengthComputable){bar.value=e.loaded*100/e.total;if(e.loaded==e.total)m.textContent='Checking and installing...'}};
+  x.onload=()=>{if(x.status==200){m.textContent='Installed. The panel is restarting; this page reloads in 15 seconds.';setTimeout(()=>location.reload(),15000)}else{m.textContent=x.responseText||'Update failed.';b.disabled=false;bar.style.display='none'}};
+  x.onerror=()=>{m.textContent='The upload failed. Check the connection and try again.';b.disabled=false;bar.style.display='none'};
+  x.open('POST','/api/update');x.send(fd)};
 $('#scan').onclick=async()=>{$('#scan').textContent='Scanning...';try{const l=await (await fetch('/api/scan')).json();
   $('#ssids').innerHTML='<option value="">Choose network...</option>';l.forEach(n=>$('#ssids').add(new Option(n,n)))}finally{$('#scan').textContent='Scan'}};
 $('#ssids').onchange=e=>{if(e.target.value)$('#ssid').value=e.target.value};

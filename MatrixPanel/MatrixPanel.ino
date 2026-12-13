@@ -15,6 +15,7 @@
 #include <Adafruit_GFX.h>
 #include <time.h>
 #include <esp_task_wdt.h>
+#include <Update.h>
 // Each board gets its own names so two panels can share a Wi-Fi network:
 // the ESP32-S3 is "matrix", the ESP32-C6 is "matrix2".
 #if CONFIG_IDF_TARGET_ESP32C6
@@ -24,6 +25,12 @@
 #define AP_NAME        "Matrix-Panel"
 #define HOSTNAME       "matrix"
 #endif
+#if CONFIG_IDF_TARGET_ESP32C6
+#define CHIP_NAME      "ESP32-C6"
+#else
+#define CHIP_NAME      "ESP32-S3"
+#endif
+#define FW_INFO        "built " __DATE__ " for " CHIP_NAME  // shown on the Settings page
 #include "webpage.h"
 
 // ---- Fast maths ---------------------------------------------------------------
@@ -2214,7 +2221,64 @@ void handleWifi() {
   ESP.restart();
 }
 
+// ---- Firmware update from the web page ---------------------------------------
+// The page uploads the app .bin (MatrixPanel.ino.bin, not the merged file).
+// It is written to the spare app slot and only booted once it checks out, so
+// a bad or interrupted upload leaves the running firmware in place.
+static String updErr;
+static bool updOk;
+
+void handleUpdateDone() {
+  server.sendHeader("Connection", "close");
+  server.send(updOk ? 200 : 400, "text/plain", updOk ? "ok" : updErr.isEmpty() ? String("Update failed.") : updErr);
+  if (updOk) {
+    delay(800);
+    ESP.restart();
+  }
+}
+
+void handleUpdateUpload() {
+  HTTPUpload &u = server.upload();
+  esp_task_wdt_reset();  // the whole upload happens inside one request
+  if (u.status == UPLOAD_FILE_START) {
+    updErr = "", updOk = false;
+    Serial.printf("[update] receiving %s\n", u.filename.c_str());
+  } else if (u.status == UPLOAD_FILE_WRITE) {
+    if (!updErr.isEmpty()) return;
+    if (!Update.isRunning()) {  // first chunk: make sure it is an app for this chip
+      const uint8_t *b = u.buf;
+      uint32_t descMagic = u.currentSize >= 36 ? b[32] | b[33] << 8 | b[34] << 16 | (uint32_t)b[35] << 24 : 0;
+      uint16_t chip = u.currentSize >= 14 ? b[12] | b[13] << 8 : 0xFFFF;
+      if (b[0] != 0xE9 || descMagic != 0xABCD5432) {
+        updErr = "That isn't an update file. Use the MatrixPanel update .bin (not the 'merged' one).";
+        return;
+      }
+      if (chip != CONFIG_IDF_FIRMWARE_CHIP_ID) {
+        updErr = "That file is for a different board. This panel needs the " CHIP_NAME " file.";
+        return;
+      }
+      if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+        updErr = String("Can't start the update: ") + Update.errorString();
+        return;
+      }
+      showNotice("Updating...", 1);
+    }
+    if (Update.write(u.buf, u.currentSize) != u.currentSize) updErr = String("Write failed: ") + Update.errorString();
+  } else if (u.status == UPLOAD_FILE_END) {
+    if (updErr.isEmpty() && Update.isRunning()) {
+      if (Update.end(true)) updOk = true;
+      else updErr = String("The file didn't check out: ") + Update.errorString();
+    } else if (Update.isRunning()) Update.abort();
+    if (updErr.isEmpty() && !updOk) updErr = "The file was empty.";
+    Serial.printf("[update] %s\n", updOk ? "ok, restarting" : updErr.c_str());
+  } else if (u.status == UPLOAD_FILE_ABORTED) {
+    if (Update.isRunning()) Update.abort();
+    updErr = "The upload was interrupted.";
+  }
+}
+
 void setupServer() {
+  server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
   server.on("/", [] { server.send_P(200, "text/html", INDEX_HTML); });
   server.on("/api/state", sendState);
   server.on("/api/set", HTTP_POST, handleSet);
