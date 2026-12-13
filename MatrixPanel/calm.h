@@ -3020,8 +3020,29 @@ void fxDay32() {
 // shower of sparks until it pulls over, and the lights flash. On one panel
 // Turbo Road plays instead.
 // A car seen from behind: centre x, bottom y, width in pixels.
+// Never smaller than 3 pixels, with a shadow under it and tail lights that
+// glow, so it reads against the dark road even far away.
 void carBack(float cx, float by, float w, uint32_t body, uint32_t roof, bool brake) {
-  float h = w * 0.58f;
+  w = max(w, 3.0f);
+  float h = max(w * 0.6f, 2.0f);
+  int sy = (int)by + 1;  // shadow on the road
+  if (sy < H)
+    for (int x = max(0, (int)floorf(cx - w * 0.6f)); x <= min(W - 1, (int)(cx + w * 0.6f)); x++)
+      blendPx(x, sy, 0x000000, 0.55f * clamp01(w * 0.6f + 0.5f - fabsf(x + 0.5f - cx)));
+  if (w < 6) {  // far away: a body block topped by its roof, two bright tail lights
+    int x0 = (int)floorf(cx - w * 0.5f + 0.5f), x1 = (int)floorf(cx + w * 0.5f - 0.5f), y0 = (int)roundf(by - h + 1);
+    for (int y = max(0, y0); y <= min(H - 1, (int)by); y++)
+      for (int x = max(0, x0); x <= min(W - 1, x1); x++)
+        setPx(x, y, y == (int)by ? 0x141418 : y == y0 && x1 - x0 > 1 && (x == x0 || x == x1) ? 0 : y == y0 ? roof : body);
+    int ly = (int)by - 1;
+    if (ly >= y0 && ly >= 0) {
+      uint32_t tl = brake ? 0xFF3018 : 0xE01C10;
+      setPx(x0, ly, tl), setPx(x1, ly, tl);
+    }
+    softGlow(cx * 0.5f, (by - 1) * 0.5f, 1.2f, brake ? 0x501008 : 0x300804, 1);
+    return;
+  }
+  uint32_t hi = mix8(body, 0xFFFFFF, 70), lo = mix8(body, 0x000000, 90);
   for (int y = max(0, (int)floorf(by - h)); y <= min(H - 1, (int)by); y++) {
     float v = (by + 0.5f - y) / h;  // 0 bottom .. 1 top
     float half = w * 0.5f * (v > 0.62f ? 0.74f : v > 0.55f ? 0.88f : 1);  // a narrower cabin
@@ -3032,14 +3053,17 @@ void carBack(float cx, float by, float w, uint32_t body, uint32_t roof, bool bra
       uint32_t c;
       if (v < 0.17f) c = u > 0.6f ? 0x0C0C0C : 0x2A2A2E;  // tyres and bumper
       else if (v < 0.55f) {
-        c = body;
-        if (v > 0.27f && v < 0.46f && u > 0.62f) c = brake ? 0xFF2414 : 0xB01408;  // tail lights
-        else if (v > 0.22f && v < 0.36f && u < 0.26f) c = 0xE0DCC0;              // number plate
-      } else if (v < 0.62f) c = mix8(body, 0x000000, 70);
+        c = v > 0.47f ? hi : u > 0.9f ? lo : body;  // lit shoulder, shaded sides
+        if (v > 0.25f && v < 0.47f && u > 0.58f && u < 0.95f) c = brake ? 0xFF3018 : 0xE01C10;  // tail lights
+        else if (v > 0.22f && v < 0.36f && u < 0.26f) c = 0xE0DCC0;                             // number plate
+      } else if (v < 0.62f) c = lo;
       else c = u < 0.78f && v < 0.93f ? 0x0E1626 : roof;  // rear window
       blendPx(x, y, c, cov);
     }
   }
+  float ty = (by - h * 0.36f) * 0.5f, k = brake ? 1 : 0.6f;
+  softGlow((cx - w * 0.38f) * 0.5f, ty, 1 + w * 0.08f, 0x501008, k);
+  softGlow((cx + w * 0.38f) * 0.5f, ty, 1 + w * 0.08f, 0x501008, k);
 }
 
 void fxPursuit32() {
@@ -3048,7 +3072,7 @@ void fxPursuit32() {
   static uint8_t bumped;
   if (storyStart(LEN)) {
     pos = 0, bg = 0, cam = -0.4f, bumped = 0;
-    traffic[0][0] = 24, traffic[0][1] = -0.45f, traffic[1][0] = 50, traffic[1][1] = 0.45f, traffic[2][0] = 78, traffic[2][1] = -0.45f;
+    traffic[0][0] = 16, traffic[0][1] = -0.45f, traffic[1][0] = 32, traffic[1][1] = 0.45f, traffic[2][0] = 48, traffic[2][1] = -0.45f;
     for (auto &s : spark) s[4] = 0;
   }
   float t = storyT, tt = tsec, dt = sdt();
@@ -3059,11 +3083,11 @@ void fxPursuit32() {
   float cNow = (1.1f * fsin(pos * 0.018f) + 0.5f * fsin(pos * 0.047f + 1)) * (1 - 0.7f * seg(25, 28));
   bg += cNow * sp * dt * 0.06f;
   // The getaway car: far ahead, slowly caught, then fast in the turbo.
-  float tgtD = t < 3 ? 55 : t < 12.5f ? lerpf(55, 34, seg(3, 12.5f)) : lerpf(34, 5.4f, ease(seg(12.5f, 17.5f)));
+  float tgtD = t < 3 ? 30 : t < 12.5f ? lerpf(30, 20, seg(3, 12.5f)) : lerpf(20, 5.6f, ease(seg(12.5f, 17.5f)));
   float hit = 0;  // 1 at the moment of each bump
   for (int i = 0; i < 3; i++) hit = max(hit, clamp01(1 - fabsf(t - (19.2f + i * 2)) / 0.45f));
-  if (t > 17.5f) tgtD = 5.4f - 1.9f * hit * hit;
-  if (t > 25) tgtD = lerpf(5.4f, 4.6f, ease(seg(25, 29)));
+  if (t > 17.5f) tgtD = 5.6f - 1.9f * hit * hit;
+  if (t > 25) tgtD = lerpf(5.6f, 4.8f, ease(seg(25, 29)));
   float tgtLane = t < 25 ? 0.45f * fsin(t * 0.7f) : lerpf(0.45f * fsin(25 * 0.7f), 0.95f, ease(seg(25, 28.5f)));
   if (hit > 0.85f) tgtLane += 0.08f * fsin(tt * 40);  // jolted
   // Sparks fly at each bump.
@@ -3086,29 +3110,48 @@ void fxPursuit32() {
     for (int x = 0; x < W; x++) fb[y][x] = c;
   }
   for (int i = 0; i < 10; i++) blendPx(fwHash(i + 960) * 32, fwHash(i + 970) * 6, 0xE0E0FF, 0.4f + 0.3f * fsin(tt * 2 + i));
+  // Far towers: a purple silhouette that slides slower, with a few dim windows.
   for (int x = 0; x < W; x++) {
-    int bx = (int)floorf((x + bg) / 3);
-    int h = 2 + fwHash(bx * 3 + 980) * 6;
+    float fx = x + bg * 0.5f;
+    int bx = (int)floorf(fx / 5);
+    int h = 4 + fwHash(bx * 5 + 940) * 6;
     for (int y = (int)HZ - h; y < HZ; y++) {
-      bool win = ((int)floorf(x + bg) % 3 != 0) && (y % 2) && fwHash(bx * 31 + y * 7 + 990) > 0.55f;
-      setPx(x, y, win ? 0xE0B050 : 0x161430);
+      bool win = ((int)floorf(fx) % 2) && !(y % 2) && fwHash(bx * 17 + y * 5 + (int)floorf(fx) + 950) > 0.8f;
+      setPx(x, y, win ? 0x806848 : mix8(0x2E2252, 0x5A2C5C, (y - HZ + h) * 256 / h));
     }
   }
-  // The road, row by row into the distance, with stripes that rush past.
-  auto centre = [&](float p) { return 16 + cNow * 16 * sqf(1 - p) - cam * 30 * p; };
+  // Near buildings: dark blocks with gaps between them, rows of lit windows,
+  // and red lights blinking on the tallest roofs.
+  for (int x = 0; x < W; x++) {
+    float fx = x + bg;
+    int bx = (int)floorf(fx / 4), o = (int)floorf(fx) - bx * 4;
+    int wide = 2 + fwHash(bx * 3 + 980) * 2.99f;
+    if (o >= wide) continue;
+    int h = 2 + fwHash(bx * 3 + 981) * 6.99f;
+    bool warm = fwHash(bx + 985) > 0.4f;
+    for (int y = (int)HZ - h; y < HZ; y++) {
+      bool win = (o % 2 == 0) && (y % 2) && y < HZ - 1 && fwHash(bx * 31 + y * 7 + o + 990) > 0.45f;
+      setPx(x, y, win ? (warm ? 0xF0C060 : 0x90C8F0) : y == HZ - h ? 0x1E1838 : 0x0E0C1E);
+    }
+    if (h >= 7 && o == 0) setPx(x, (int)HZ - h - 1, pmod(tt + bx * 0.37f, 1.4f) < 0.5f ? 0xFF2010 : 0x300808);
+  }
+  // The road, row by row into the distance, with stripes that rush past:
+  // a lighter surface, solid white edge lines and a dashed centre line.
+  auto centre = [&](float p) { return 16 + cNow * 11 * sqf(1 - p) - cam * 30 * p; };
   for (int y = HZ; y < H; y++) {
     float p = (y - HZ + 0.5f) / (H - HZ), z = 3 / p, half = 30 * p, cx = centre(p);
     bool band = (int)floorf((pos + z) * 0.5f) & 1;
-    float fog = sqf(sqf(1 - p)) * 0.8f;
+    float fog = sqf(sqf(1 - p)) * 0.5f, edge = max(0.55f, 0.9f * p);
     for (int x = 0; x < W; x++) {
-      float d = fabsf(x + 0.5f - cx) / half;
+      float a = fabsf(x + 0.5f - cx), d = a / half;
       uint32_t c;
       if (d < 1) {
-        c = band ? 0x34343A : 0x2C2C32;
-        if (band && fabsf(x + 0.5f - cx) < max(0.4f, 0.7f * p)) c = 0xE8DCA0;  // centre line
-      } else if (d < 1.13f) c = band ? 0xD82020 : 0xE8E8E8;  // kerb
-      else c = band ? 0x2A6428 : 0x225822;
-      fb[y][x] = mix8(c, 0x5A2A50, fog * 256);
+        c = band ? 0x4C4C56 : 0x44444E;
+        if (band && a < max(0.5f, 0.9f * p)) c = 0xF0E090;            // centre line
+        else if (a > half - edge) c = 0xE8E8F0;                      // edge line
+      } else if (d < 1.12f) c = band ? 0xE02020 : 0xF0F0F0;  // kerb
+      else c = band ? 0x1C4A1C : 0x163E18;
+      fb[y][x] = mix8(c, 0x6A3A5A, fog * 256);
     }
   }
   // Where something at distance d and lane (-1..1) shows on screen.
@@ -3130,9 +3173,9 @@ void fxPursuit32() {
   // Traffic and the getaway car, far ones first.
   for (auto &c : traffic) {
     c[0] -= (sp - 14) * dt;
-    if (c[0] < 1 && t < 21) c[0] += 80, c[1] = random(2) ? 0.45f : -0.45f;
+    if (c[0] < 1) c[0] = t < 21 ? c[0] + 48 : 999, c[1] = random(2) ? 0.45f : -0.45f;
   }
-  static const uint32_t TRAFFIC[3] = {0xE0B020, 0xD0D0D8, 0x30A050};
+  static const uint32_t TRAFFIC[3] = {0xF0C020, 0xE0E0E8, 0x30C060};
   float ds[4] = {traffic[0][0], traffic[1][0], traffic[2][0], tgtD};
   int order[4] = {0, 1, 2, 3};
   for (int i = 0; i < 4; i++)
@@ -3143,17 +3186,17 @@ void fxPursuit32() {
       }
   for (int i : order) {
     float d = ds[i];
-    if (d < 2.4f || d > 70) continue;
+    if (d < 3.2f || d > 50 || (i < 3 && t > 23)) continue;
     float x, y, p;
     proj(d, i == 3 ? tgtLane : traffic[i][1], x, y, p);
     if (i == 3) {
-      carBack(x, y, 16 * p, 0xD01818, 0x801010, t > 25);
+      carBack(x, y, 21 * p, 0xE01818, 0x901010, t > 25);
       if (bumped >= 2)  // smoke from the dented getaway car
         for (int k = 0; k < 3; k++) {
           float a = pmod(tt * 0.8f + k / 3.0f, 1);
           aaDisc(x - 4 * p + a * 3, y - 9 * p - a * 6, 0.6f + a * 1.5f, 0x707078, (1 - a) * 0.5f);
         }
-    } else carBack(x, y, 16 * p, TRAFFIC[i], mix8(TRAFFIC[i], 0, 80), false);
+    } else carBack(x, y, 21 * p, TRAFFIC[i], mix8(TRAFFIC[i], 0, 80), false);
   }
   // The police car, with its light bar flashing red and blue.
   float sway = -cNow * 0.8f + (cam - want) * 3, jolt = hit > 0.85f ? 1 : 0;
@@ -3165,9 +3208,9 @@ void fxPursuit32() {
     }
     for (int i = 0; i < 2; i++) aaDisc(16 + sway + (i ? 4.5f : -4.5f), 31.4f, 0.9f + 0.5f * fsin(tt * 30 + i), 0xFF9020, turbo);
   }
-  carBack(16 + sway, 31 + jolt, 15, 0x1C2C64, 0x24346E, t > 25.5f);
+  carBack(16 + sway, 31 + jolt, 16, 0x2850D0, 0xE8E8F0, t > 25.5f);
   bool flash = (int)(tt * 6) & 1;
-  float lx = 16 + sway, ly = 31 + jolt - 15 * 0.58f - 0.5f;
+  float lx = 16 + sway, ly = 31 + jolt - 16 * 0.6f - 0.5f;
   if (t > 1.5f) {
     blendPx(lx - 1.5f, ly, flash ? 0xFF2020 : 0x501010, 1), blendPx(lx - 0.5f, ly, flash ? 0xFF2020 : 0x501010, 1);
     blendPx(lx + 0.5f, ly, flash ? 0x102050 : 0x2050FF, 1), blendPx(lx + 1.5f, ly, flash ? 0x102050 : 0x2050FF, 1);
