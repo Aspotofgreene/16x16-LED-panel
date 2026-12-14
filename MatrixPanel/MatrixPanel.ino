@@ -1687,6 +1687,7 @@ void fxClouds() {
 
 #include "stories.h"
 #include "calm.h"
+#include "clock.h"
 
 // Starts a transition away from whatever is on the LEDs now.
 void startTransition(uint32_t now) {
@@ -1829,32 +1830,7 @@ bool drawScroll(const String &s, float &x, uint32_t ink, bool rainbow) {
   return false;
 }
 
-void drawClock() {
-  gfx.ink = cfg.textColor;
-  gfx.rainbow = cfg.rainbowText;
-  struct tm ti;
-  if (!getLocalTime(&ti, 0)) {
-    gfx.setCursor(2, 0);
-    gfx.print("--");
-    gfx.setCursor(2, 9);
-    gfx.print("--");
-    return;
-  }
-  int h = ti.tm_hour;
-  if (!cfg.clock24) h = h % 12 ? h % 12 : 12;
-  char buf[4];
-  snprintf(buf, sizeof(buf), cfg.clock24 ? "%02d" : "%2d", h);
-  gfx.setCursor(2, 0);
-  gfx.print(buf);
-  snprintf(buf, sizeof(buf), "%02d", ti.tm_min);
-  gfx.setCursor(2, 9);
-  gfx.print(buf);
-  // Seconds: a small dot travelling across the gap between the rows.
-  uint32_t dot = cfg.rainbowText ? 0x606060 : scale(cfg.textColor, 100, 100, 100);
-  int sx = ti.tm_sec * W / 60;
-  setPx(sx, 7, dot);
-  setPx(sx, 8, dot);
-}
+// drawClock() is in clock.h.
 
 void drawImage() {
   for (int i = 0; i < NUM_LEDS; i++)
@@ -2418,8 +2394,8 @@ void loop() {
   bool midway = (cfg.mode == MODE_TEXT && !textPassDone) || (cfg.mode == MODE_EFFECT && isStory(cfg.effect) && !storyDone);
   if (cfg.autoCycle && now - lastCycle > cfg.cycleSecs * 1000UL && !midway) nextItem();
   // Effects that can draw in full detail get a 32x32 canvas on four panels;
-  // anything else draws at 16x16 and is scaled up.
-  int want = notice.isEmpty() && ON > PW && cfg.mode == MODE_EFFECT && fxHiRes(cfg.effect) ? ON : PW;
+  // so does the clock; anything else draws at 16x16 and is scaled up.
+  int want = notice.isEmpty() && ON > PW && (cfg.mode == MODE_CLOCK || (cfg.mode == MODE_EFFECT && fxHiRes(cfg.effect))) ? ON : PW;
   bool resized = want != W;
   if (resized) setCanvas(want);
   if (cfg.mode != lastMode || cfg.effect != lastEffect || (cfg.mode == MODE_IMAGE && cfg.slot != lastSlot)) {

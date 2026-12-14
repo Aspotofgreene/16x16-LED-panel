@@ -1035,7 +1035,7 @@ uint16_t tinyGlyph(char ch) {
   switch (ch) {
     case 'W': return 055775;
     case 'I': return 072227;
-    case 'N': return 057755;
+    case 'N': return 065555;
     case 'G': return 074557;
     case 'O': return 075557;
     case '!': return 022202;
@@ -1044,6 +1044,13 @@ uint16_t tinyGlyph(char ch) {
     case 'C': return 074447;
     case 'H': return 055755;
     case 'A': return 025755;
+    case 'S': return 074717;
+    case 'U': return 055557;
+    case 'M': return 057555;
+    case 'E': return 074647;
+    case 'D': return 065556;
+    case 'F': return 074644;
+    case 'R': return 065655;
   }
   return 0;
 }
