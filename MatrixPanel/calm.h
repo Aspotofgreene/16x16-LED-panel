@@ -3108,222 +3108,173 @@ void fxDay32() {
   }
 }
 
-// ---- Police Chase (four panels): an original pursuit story. Seen from
-// behind a police car on a winding road at dusk: it weaves past traffic,
-// fires its turbo, catches the red getaway car, bumps it three times in a
-// shower of sparks until it pulls over, and the lights flash. On one panel
-// Turbo Road plays instead.
-// A car seen from behind: centre x, bottom y, width in pixels.
-// Never smaller than 3 pixels, with a shadow under it and tail lights that
-// glow, so it reads against the dark road even far away.
-void carBack(float cx, float by, float w, uint32_t body, uint32_t roof, bool brake) {
-  w = max(w, 3.0f);
-  float h = max(w * 0.6f, 2.0f);
-  int sy = (int)by + 1;  // shadow on the road
-  if (sy < H)
-    for (int x = max(0, (int)floorf(cx - w * 0.6f)); x <= min(W - 1, (int)(cx + w * 0.6f)); x++)
-      blendPx(x, sy, 0x000000, 0.55f * clamp01(w * 0.6f + 0.5f - fabsf(x + 0.5f - cx)));
-  if (w < 6) {  // far away: a body block topped by its roof, two bright tail lights
-    int x0 = (int)floorf(cx - w * 0.5f + 0.5f), x1 = (int)floorf(cx + w * 0.5f - 0.5f), y0 = (int)roundf(by - h + 1);
-    for (int y = max(0, y0); y <= min(H - 1, (int)by); y++)
-      for (int x = max(0, x0); x <= min(W - 1, x1); x++)
-        setPx(x, y, y == (int)by ? 0x141418 : y == y0 && x1 - x0 > 1 && (x == x0 || x == x1) ? 0 : y == y0 ? roof : body);
-    int ly = (int)by - 1;
-    if (ly >= y0 && ly >= 0) {
-      uint32_t tl = brake ? 0xFF3018 : 0xE01C10;
-      setPx(x0, ly, tl), setPx(x1, ly, tl);
-    }
-    softGlow(cx * 0.5f, (by - 1) * 0.5f, 1.2f, brake ? 0x501008 : 0x300804, 1);
-    return;
-  }
-  uint32_t hi = mix8(body, 0xFFFFFF, 70), lo = mix8(body, 0x000000, 90);
-  for (int y = max(0, (int)floorf(by - h)); y <= min(H - 1, (int)by); y++) {
-    float v = (by + 0.5f - y) / h;  // 0 bottom .. 1 top
-    float half = w * 0.5f * (v > 0.62f ? 0.74f : v > 0.55f ? 0.88f : 1);  // a narrower cabin
-    for (int x = max(0, (int)floorf(cx - half - 1)); x <= min(W - 1, (int)(cx + half + 1)); x++) {
-      float cov = clamp01(half + 0.5f - fabsf(x + 0.5f - cx)) * clamp01((1.05f - v) * h);
-      if (cov <= 0) continue;
-      float u = fabsf(x + 0.5f - cx) / half;
-      uint32_t c;
-      if (v < 0.17f) c = u > 0.6f ? 0x0C0C0C : 0x2A2A2E;  // tyres and bumper
-      else if (v < 0.55f) {
-        c = v > 0.47f ? hi : u > 0.9f ? lo : body;  // lit shoulder, shaded sides
-        if (v > 0.25f && v < 0.47f && u > 0.58f && u < 0.95f) c = brake ? 0xFF3018 : 0xE01C10;  // tail lights
-        else if (v > 0.22f && v < 0.36f && u < 0.26f) c = 0xE0DCC0;                             // number plate
-      } else if (v < 0.62f) c = lo;
-      else c = u < 0.78f && v < 0.93f ? 0x0E1626 : roof;  // rear window
-      blendPx(x, y, c, cov);
-    }
-  }
-  float ty = (by - h * 0.36f) * 0.5f, k = brake ? 1 : 0.6f;
-  softGlow((cx - w * 0.38f) * 0.5f, ty, 1 + w * 0.08f, 0x501008, k);
-  softGlow((cx + w * 0.38f) * 0.5f, ty, 1 + w * 0.08f, 0x501008, k);
-}
-
-void fxPursuit32() {
-  const float LEN = 34, HOR = 12;
-  static float pos, bg, cam, traffic[3][2], spark[12][5];
-  static uint8_t bumped;
-  if (storyStart(LEN)) {
-    pos = 0, bg = 0, cam = -0.4f, bumped = 0;
-    traffic[0][0] = 16, traffic[0][1] = -0.45f, traffic[1][0] = 32, traffic[1][1] = 0.45f, traffic[2][0] = 48, traffic[2][1] = -0.45f;
-    for (auto &s : spark) s[4] = 0;
-  }
-  float t = storyT, tt = tsec, dt = sdt();
-  // Speed: pull away, cruise, turbo, then slow to a stop.
-  float turbo = seg(12.5f, 13) * (1 - seg(16.5f, 17.5f));
-  float sp = 22 * ease(seg(0.3f, 3)) * (1 + 0.7f * turbo) * (1 - ease(seg(25.5f, 29)));
-  pos += sp * dt;
-  float cNow = (1.1f * fsin(pos * 0.018f) + 0.5f * fsin(pos * 0.047f + 1)) * (1 - 0.7f * seg(25, 28));
-  bg += cNow * sp * dt * 0.06f;
-  // The getaway car: far ahead, slowly caught, then fast in the turbo.
-  float tgtD = t < 3 ? 30 : t < 12.5f ? lerpf(30, 20, seg(3, 12.5f)) : lerpf(20, 5.6f, ease(seg(12.5f, 17.5f)));
-  float hit = 0;  // 1 at the moment of each bump
-  for (int i = 0; i < 3; i++) hit = max(hit, clamp01(1 - fabsf(t - (19.2f + i * 2)) / 0.45f));
-  if (t > 17.5f) tgtD = 5.6f - 1.9f * hit * hit;
-  if (t > 25) tgtD = lerpf(5.6f, 4.8f, ease(seg(25, 29)));
-  float tgtLane = t < 25 ? 0.45f * fsin(t * 0.7f) : lerpf(0.45f * fsin(25 * 0.7f), 0.95f, ease(seg(25, 28.5f)));
-  if (hit > 0.85f) tgtLane += 0.08f * fsin(tt * 40);  // jolted
-  // Sparks fly at each bump.
-  int b = t > 19 ? min(3, (int)((t - 19) / 2) + 1) : 0;
-  if (b > bumped && hit > 0.8f) {
-    bumped = b;
-    for (auto &s : spark) s[0] = 16 + rnd(-3, 3), s[1] = 22, s[2] = rnd(-9, 9), s[3] = rnd(-12, -3), s[4] = rnd(0.5f, 1);
-  }
-  // The camera follows the police car's lane: dodging traffic, then the getaway car.
-  float want = -0.4f;
-  for (auto &c : traffic)
-    if (c[0] < 14 && c[0] > 1 && c[1] < 0) want = 0.4f;
-  if (t > 17) want = tgtLane;
-  if (t > 25.5f) want = 0.45f;
-  cam += constrain(want - cam, -0.9f * dt, 0.9f * dt);
-
-  // Dusk sky with a few stars, and a city skyline that slides on the bends.
-  for (int y = 0; y < HOR; y++) {
-    uint32_t c = y < 7 ? lerpColor(0x080A2A, 0x4A1E58, y / 6.0f) : lerpColor(0x4A1E58, 0xE0602A, (y - 6) / 5.0f);
-    for (int x = 0; x < W; x++) fb[y][x] = c;
-  }
-  for (int i = 0; i < 10; i++) blendPx(fwHash(i + 960) * 32, fwHash(i + 970) * 6, 0xE0E0FF, 0.4f + 0.3f * fsin(tt * 2 + i));
-  // Far towers: a purple silhouette that slides slower, with a few dim windows.
-  for (int x = 0; x < W; x++) {
-    float fx = x + bg * 0.5f;
-    int bx = (int)floorf(fx / 5);
-    int h = 4 + fwHash(bx * 5 + 940) * 6;
-    for (int y = (int)HOR - h; y < HOR; y++) {
-      bool win = ((int)floorf(fx) % 2) && !(y % 2) && fwHash(bx * 17 + y * 5 + (int)floorf(fx) + 950) > 0.8f;
-      setPx(x, y, win ? 0x806848 : mix8(0x2E2252, 0x5A2C5C, (y - HOR + h) * 256 / h));
-    }
-  }
-  // Near buildings: dark blocks with gaps between them, rows of lit windows,
-  // and red lights blinking on the tallest roofs.
-  for (int x = 0; x < W; x++) {
-    float fx = x + bg;
-    int bx = (int)floorf(fx / 4), o = (int)floorf(fx) - bx * 4;
-    int wide = 2 + fwHash(bx * 3 + 980) * 2.99f;
-    if (o >= wide) continue;
-    int h = 2 + fwHash(bx * 3 + 981) * 6.99f;
-    bool warm = fwHash(bx + 985) > 0.4f;
-    for (int y = (int)HOR - h; y < HOR; y++) {
-      bool win = (o % 2 == 0) && (y % 2) && y < HOR - 1 && fwHash(bx * 31 + y * 7 + o + 990) > 0.45f;
-      setPx(x, y, win ? (warm ? 0xF0C060 : 0x90C8F0) : y == HOR - h ? 0x1E1838 : 0x0E0C1E);
-    }
-    if (h >= 7 && o == 0) setPx(x, (int)HOR - h - 1, pmod(tt + bx * 0.37f, 1.4f) < 0.5f ? 0xFF2010 : 0x300808);
-  }
-  // The road, row by row into the distance, with stripes that rush past:
-  // a lighter surface, solid white edge lines and a dashed centre line.
-  auto centre = [&](float p) { return 16 + cNow * 11 * sqf(1 - p) - cam * 30 * p; };
-  for (int y = HOR; y < H; y++) {
-    float p = (y - HOR + 0.5f) / (H - HOR), z = 3 / p, half = 30 * p, cx = centre(p);
-    bool band = (int)floorf((pos + z) * 0.5f) & 1;
-    float fog = sqf(sqf(1 - p)) * 0.5f, edge = max(0.55f, 0.9f * p);
-    for (int x = 0; x < W; x++) {
-      float a = fabsf(x + 0.5f - cx), d = a / half;
-      uint32_t c;
-      if (d < 1) {
-        c = band ? 0x4C4C56 : 0x44444E;
-        if (band && a < max(0.5f, 0.9f * p)) c = 0xF0E090;            // centre line
-        else if (a > half - edge) c = 0xE8E8F0;                      // edge line
-      } else if (d < 1.12f) c = band ? 0xE02020 : 0xF0F0F0;  // kerb
-      else c = band ? 0x1C4A1C : 0x163E18;
-      fb[y][x] = mix8(c, 0x6A3A5A, fog * 256);
-    }
-  }
-  // Where something at distance d and lane (-1..1) shows on screen.
-  auto proj = [&](float d, float lane, float &x, float &y, float &p) {
-    p = 3 / d, y = HOR + p * (H - HOR) - 0.5f, x = centre(p) + lane * 30 * p;
-  };
-  // Street lamps along both sides.
-  for (int k = (int)(pos / 14) + 5; k > (int)(pos / 14); k--) {
-    float d = k * 14 - pos;
-    if (d < 3.2f) continue;
-    for (int side = -1; side <= 1; side += 2) {
-      float x, y, p;
-      proj(d, side * 1.35f, x, y, p);
-      aaLine(x, y, x, y - 13 * p, 0.35f * p + 0.2f, 0.25f * p + 0.15f, 0x2A2A34);
-      aaLine(x, y - 13 * p, x - side * 2.5f * p, y - 13.5f * p, 0.25f, 0.2f, 0x2A2A34);
-      softGlow((x - side * 2.5f * p) * 0.5f, (y - 13.2f * p) * 0.5f, 0.8f + 1.2f * p, 0x5A4014, 0.8f);
-    }
-  }
-  // Traffic and the getaway car, far ones first.
-  for (auto &c : traffic) {
-    c[0] -= (sp - 14) * dt;
-    if (c[0] < 1) c[0] = t < 21 ? c[0] + 48 : 999, c[1] = random(2) ? 0.45f : -0.45f;
-  }
-  static const uint32_t TRAFFIC[3] = {0xF0C020, 0xE0E0E8, 0x30C060};
-  float ds[4] = {traffic[0][0], traffic[1][0], traffic[2][0], tgtD};
-  int order[4] = {0, 1, 2, 3};
-  for (int i = 0; i < 4; i++)
-    for (int j = i + 1; j < 4; j++)
-      if (ds[order[j]] > ds[order[i]]) {
-        int s = order[i];
-        order[i] = order[j], order[j] = s;
+// ---- Sunset Drive: a red sports car cruising a winding causeway at sunset.
+// Palms and street lamps rush past, the sea glitters on both sides, and the
+// city and a huge sun wait at the end of the road under glowing clouds.
+// Drawn in 32nds of the canvas, so it works on one panel or four.
+inline void glow32(float x, float y, float r, uint32_t c, float k = 1) { softGlow(x * 0.5f - 0.25f, y * 0.5f - 0.25f, r * 0.5f, c, k); }
+// A low red sports car from behind; cx its centre, by the ground (in 32nds).
+void drawSportsCar(float cx, float by, float q) {
+  int x0 = max(0, (int)floorf((cx - 8.5f) * q)), x1 = min(W - 1, (int)ceilf((cx + 8.5f) * q));
+  int y0 = max(0, (int)floorf((by - 7.6f) * q)), y1 = min(H - 1, (int)ceilf(by * q));
+  // Its shadow on the road.
+  for (int y = max(0, (int)floorf((by - 1.5f) * q)); y < H; y++)
+    for (int x = max(0, (int)floorf((cx - 9) * q)); x <= min(W - 1, (int)ceilf((cx + 9) * q)); x++)
+      blendPx(x, y, 0x000000, 0.5f * clamp01(8.8f - fabsf((x + 0.5f) / q - cx)));
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++) {
+      float X = (x + 0.5f) / q - cx, Y = (y + 0.5f) / q - by, a = fabsf(X);  // Y: 0 at the ground, negative upward
+      uint32_t c = 0;
+      bool hit = false;
+      if (Y > -2.3f && a > 5.2f && a < 7.5f) c = 0x0E0A0C, hit = true;             // tyres
+      if (Y > -3.6f && Y < -0.6f && a < 7.4f) {                                    // rear panel
+        c = 0xB8141A, hit = true;
+        if (Y > -2.7f && Y < -1.5f && a < 4.4f) c = 0x1C0A0E;                       // black grille
+        if (Y > -1.2f) c = 0x5A0A10;                                                // lower shadow
+        if (Y > -1.2f && fabsf(a - 1.3f) < 0.55f) c = 0x56565E;                     // twin exhausts
       }
-  for (int i : order) {
-    float d = ds[i];
-    if (d < 3.2f || d > 50 || (i < 3 && t > 23)) continue;
-    float x, y, p;
-    proj(d, i == 3 ? tgtLane : traffic[i][1], x, y, p);
-    if (i == 3) {
-      carBack(x, y, 21 * p, 0xE01818, 0x901010, t > 25);
-      if (bumped >= 2)  // smoke from the dented getaway car
-        for (int k = 0; k < 3; k++) {
-          float a = pmod(tt * 0.8f + k / 3.0f, 1);
-          aaDisc(x - 4 * p + a * 3, y - 9 * p - a * 6, 0.6f + a * 1.5f, 0x707078, (1 - a) * 0.5f);
-        }
-    } else carBack(x, y, 21 * p, TRAFFIC[i], mix8(TRAFFIC[i], 0, 80), false);
-  }
-  // The police car, with its light bar flashing red and blue.
-  float sway = -cNow * 0.8f + (cam - want) * 3, jolt = hit > 0.85f ? 1 : 0;
-  if (turbo > 0) {  // speed streaks rushing out from the distance, and flames
-    for (int k = 0; k < 6; k++) {
-      float side = k & 1 ? 1 : -1, dx = side * (0.9f + (k >> 1) * 0.35f), dy = 0.35f + (k >> 1) * 0.2f;
-      float r = pmod(tt * 40 + k * 7, 22) + 5;
-      aaLine(16 + dx * r, HOR + dy * r, 16 + dx * (r + 5), HOR + dy * (r + 5), 0.2f, 0.35f, 0xFFFFFF, turbo * 0.4f);
+      if (Y > -4.7f && Y <= -3.6f && a < 7.2f) c = Y < -4.2f ? 0xFF7A58 : 0xE0242A, hit = true;  // deck, sunset on its edge
+      float ch = 3.0f + (Y + 7.2f) / 2.5f * 1.6f;                                  // cabin, wider at the bottom
+      if (Y > -7.2f && Y <= -4.7f && a < ch) {
+        c = 0xC81A20, hit = true;
+        if (a < ch - 0.9f && Y > -6.6f) c = ((int)floorf((Y + 9) * 1.6f) & 1) ? 0x2A1218 : 0x461C24;  // slatted rear window
+        if (Y < -6.6f) c = 0xFF8A60;                                                // roof catching the sun
+      }
+      if (Y > -6.0f && Y < -5.2f && a < 7.6f && (a > ch || Y < -5.6f)) c = Y < -5.6f ? 0xFF6A50 : 0x900E14, hit = true;  // rear wing
+      if (Y > -5.2f && Y <= -4.7f && fabsf(a - 5.6f) < 0.4f) c = 0x700A10, hit = true;  // wing posts
+      if (hit) setPx(x, y, c);
     }
-    for (int i = 0; i < 2; i++) aaDisc(16 + sway + (i ? 4.5f : -4.5f), 31.4f, 0.9f + 0.5f * fsin(tt * 30 + i), 0xFF9020, turbo);
-  }
-  carBack(16 + sway, 31 + jolt, 16, 0x2850D0, 0xE8E8F0, t > 25.5f);
-  bool flash = (int)(tt * 6) & 1;
-  float lx = 16 + sway, ly = 31 + jolt - 16 * 0.6f - 0.5f;
-  if (t > 1.5f) {
-    blendPx(lx - 1.5f, ly, flash ? 0xFF2020 : 0x501010, 1), blendPx(lx - 0.5f, ly, flash ? 0xFF2020 : 0x501010, 1);
-    blendPx(lx + 0.5f, ly, flash ? 0x102050 : 0x2050FF, 1), blendPx(lx + 1.5f, ly, flash ? 0x102050 : 0x2050FF, 1);
-    softGlow((lx + (flash ? -1 : 1)) * 0.5f, ly * 0.5f, 3.5f, flash ? 0x701010 : 0x102070, 1);
-  }
-  // Sparks.
-  for (auto &s : spark) {
-    if (s[4] <= 0) continue;
-    s[0] += s[2] * dt, s[1] += s[3] * dt, s[3] += 30 * dt, s[4] -= dt * 1.6f;
-    uint8_t k = 255 * clamp01(s[4]);
-    addAA(s[0], s[1], scale(0xFFC040, k, k, k));
-  }
-  if (hit > 0.9f) for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) fb[y][x] = mix8(fb[y][x], 0xFFFFFF, 50);
-  // Pulled over: the whole scene flashes red and blue, and GOTCHA! blinks.
-  if (t > 28.5f) {
-    for (int y = 0; y < H; y++)
-      for (int x = 0; x < W; x++)
-        if ((x < 16) == flash) fbAdd(x, y, flash ? 0x200000 : 0x000020);
-    if ((int)(tt * 3) & 1) tinyText("GOTCHA!", 3, 2, 0xFFF0A0);
-  }
-  storyFade(LEN);
+  // Round tail lights, two each side, glowing.
+  for (int s = -1; s <= 1; s += 2)
+    for (int k = 0; k < 2; k++) {
+      float lx = cx + s * (k ? 3.4f : 5.6f), ly = by - 2.9f;
+      aaDisc(lx * q, ly * q, 0.95f * q + 0.15f, 0x300408);
+      aaDisc(lx * q, ly * q, 0.7f * q + 0.1f, 0xFF5A3A);
+      glow32(lx, ly, 3, 0x400806, 0.8f);
+    }
 }
+
+void fxDrive() {
+  const float HZN = 17;  // the horizon, in 32nds
+  float q = W / 32.0f, t = tsec, dt = min(sdt(), 0.1f);
+  static float pos;
+  pos += 24 * dt;
+  // The road winds: the far end swings left and right.
+  float curve = 0.85f * fsin(pos * 0.011f) + 0.45f * fsin(pos * 0.029f + 1.3f);
+  float off = curve * 9;                     // how far the view has turned
+  float sunX = 16 + off * 0.9f;
+  auto centre = [&](float p) { return 16 + off * sqf(1 - p) * 1.1f; };
+  for (int y = 0; y < H; y++) {
+    float Y = (y + 0.5f) / q;
+    for (int x = 0; x < W; x++) {
+      float X = (x + 0.5f) / q;
+      uint32_t c;
+      if (Y < HZN) {
+        // Sunset sky: deep blue above, purple, red, orange, gold at the horizon.
+        static const float SY[5] = {0, 5, 10, 14, 17};
+        static const uint32_t SC[5] = {0x121440, 0x3A1C5C, 0x902452, 0xE8562A, 0xFFB848};
+        int i = Y < 5 ? 0 : Y < 10 ? 1 : Y < 14 ? 2 : 3;
+        c = lerpColor(SC[i], SC[i + 1], (Y - SY[i]) / (SY[i + 1] - SY[i]));
+        // The sun, huge and low, sitting on the end of the road.
+        float ds = sqrtf(sqf(X - sunX) + sqf(Y - HZN));
+        if (ds < 6) c = lerpColor(c, lerpColor(0xFFF6C8, 0xFFD070, ds / 6), clamp01((6 - ds) * q * 1.5f));
+        // Dark clouds drifting across, their undersides blazing in the sunset.
+        // A few big clouds drifting by: puffy dark tops, flat undersides
+        // blazing orange and gold in the sunset.
+        for (int j = 0; j < 3; j++) {
+          static const float CL[3][3] = {{6.8f, 7, 0}, {3.2f, 5.5f, 21}, {11.0f, 4.5f, 40}};  // height, width, spacing offset
+          static const float LB[5][4] = {{-0.8f, 0.1f, 0.35f, 0.5f}, {-0.4f, -0.3f, 0.4f, 0.85f}, {0.1f, -0.55f, 0.45f, 1.0f},
+                                         {0.55f, -0.2f, 0.4f, 0.75f}, {0.9f, 0.15f, 0.3f, 0.45f}};
+          float w = CL[j][1], h = w * 0.6f, ccx = pmod(CL[j][2] + t * (0.35f + j * 0.12f) - off * 0.4f, 60) - 14, ccy = CL[j][0];
+          if (fabsf(X - ccx) > w * 1.3f) continue;
+          auto inside = [&](float yy) {
+            if (yy > ccy + 0.35f * h + 0.5f * fsin(X * 0.8f + j * 2)) return false;
+            for (auto &l : LB)
+              if (sqf((X - ccx - l[0] * w) / (l[2] * w)) + sqf((yy - ccy - l[1] * h) / (l[3] * h)) < 1) return true;
+            return false;
+          };
+          if (!inside(Y)) continue;
+          float under = clamp01(1 - (ccy + 0.35f * h - Y) / 2.6f);  // near the flat bottom
+          uint32_t cc = lerpColor(0x5A4282, 0x8A4C7C, clamp01((Y - ccy + h) / (1.4f * h)));
+          cc = lerpColor(cc, 0xF07838, under * 0.85f);
+          if (!inside(Y + 1.1f / q)) cc = lerpColor(0xFFB040, 0xFFE070, 1 - j * 0.3f);  // the blazing rim
+          c = cc;
+        }
+        // The city skyline, smaller toward the middle where it's furthest away.
+        float bxF = X - off * 0.8f + 96;
+        int bi = (int)floorf(bxF / 2.6f);
+        float bo = bxF - bi * 2.6f;
+        if (bo < 2.2f) {
+          float far = clamp01(fabsf(X - sunX) / 12);
+          float bh = (1.5f + fwHash(bi * 7 + 1200) * 6) * (0.35f + 0.65f * far);
+          if (Y > HZN - bh) {
+            bool lit = (X < sunX) == (bo > 1.3f);  // the side facing the sun
+            c = lit ? 0x6A3C4C : 0x34243E;
+            if (q > 0.6f && ((int)(Y * 1.5f) & 1) && fwHash(bi * 31 + (int)(Y * 1.5f) * 7 + (int)(bo * 2)) > 0.86f) c = 0xC88A48;  // windows
+            c = lerpColor(c, 0xF08A40, (1 - far) * 0.45f);  // haze near the sun
+          }
+        }
+      } else {
+        // Below the horizon: the road, its barriers, and the sea either side.
+        float p = (Y - HZN) / (32 - HZN), z = 3 / p, half = 15 * p, cr = centre(p);
+        float aa = fabsf(X - cr), d = aa / half;
+        bool band = (int)floorf((pos + z) * 0.45f) & 1;
+        float lw = max(0.62f / q, 1.0f * p);
+        if (d < 1) {
+          c = lerpColor(0x5A3C44, 0xA05A4C, sqf(1 - p));                      // asphalt, sheened by the sun far off
+          c = lerpColor(c, 0xD07050, clamp01(1 - aa / (half * 0.5f)) * sqf(sqf(1 - p)) * 0.6f);
+          if (aa > half - lw * 1.5f) c = 0xF0B028;                                         // yellow edge lines
+          else if (band && fabsf(aa - half / 3) < lw * 0.8f) c = 0xF0E4E0;          // dashed lane lines
+        } else if (d < 1.06f) c = 0x2A1C24;
+        else if (d < 1.22f) c = 0xE0B8A0;                         // the low barrier, lit by the sun
+        else {
+          // The sea, dark purple with glints of gold.
+          c = lerpColor(0x4A2C5C, 0x141430, clamp01(p * 2.5f));
+          int r = (int)(Y * 2), sg = (int)floorf((X - off + r * 3.7f) / 3);
+          float g = fwHash(r * 53 + sg * 7 + (int)(t * 1.2f + fwHash(r * 3 + sg) * 9) * 101);
+          if (g > 0.82f) c = lerpColor(c, 0xF0A070, (g - 0.82f) * 4 * (1 - p * 0.7f));
+        }
+        c = lerpColor(c, 0xF08850, sqf(sqf(1 - p)) * 0.5f);                         // haze at the horizon
+      }
+      fb[y][x] = c;
+    }
+  }
+  glow32(sunX, HZN, 16, 0x502010, 1);
+
+  // Palms and street lamps along both sides, far ones first.
+  const float GAP = 7;
+  for (int k = (int)(pos / GAP) + 10; k > (int)(pos / GAP); k--) {
+    float dd = k * GAP - pos;
+    if (dd < 3.3f) continue;
+    float p = 3 / dd, gy = HZN + p * (32 - HZN), fog = clamp01(1 - p * 2.2f) * 0.55f;
+    for (int side = -1; side <= 1; side += 2) {
+      float gx = centre(p) + side * 16.6f * p;
+      if (k % 3 == 0) {  // a street lamp, its arm reaching over the road
+        uint32_t pc = lerpColor(0x6A5060, 0xC06A58, fog);
+        aaLine(gx, gy, gx, gy - 24 * p, 0.45f * p + 0.15f, 0.3f * p + 0.12f, pc);
+        aaLine(gx, gy - 24 * p, gx - side * 4 * p, gy - 24.5f * p, 0.3f * p + 0.12f, 0.25f * p + 0.1f, pc);
+        aaDisc((gx - side * 4 * p) * q, (gy - 24 * p) * q, 0.5f * p * q + 0.2f, 0xFFE0A0, 0.9f);
+        glow32(gx - side * 4 * p, gy - 24 * p, 1.5f + 4 * p, 0x503010, 0.7f);
+        continue;
+      }
+      // A palm: a leaning trunk and a crown of drooping fronds, dark against the sky.
+      float lean = side * 2.5f * p, hgt = 22 * p, tx = gx + lean, ty = gy - hgt;
+      uint32_t trunk = lerpColor(0x5A3A2C, 0xC06A58, fog), leaf = lerpColor(0x3E5A1C, 0xB06A50, fog), lit = lerpColor(0xC8B040, 0xE09A60, fog);
+      aaLine(gx, gy, tx, ty, 0.7f * p + 0.15f, 0.45f * p + 0.12f, trunk);
+      float sway = 0.15f * fsin(t * 1.3f + k);
+      for (int f = 0; f < 7; f++) {
+        float ang = -2.9f + f * 0.97f + sway, L = (5.5f + 1.5f * fwHash(f + k * 7)) * p;
+        float ex = tx + fcos(ang) * L, ey = ty + fsin(ang) * L * 0.6f + L * 0.45f;
+        float mx = tx + fcos(ang) * L * 0.5f, my = ty + fsin(ang) * L * 0.4f;
+        aaLine(tx, ty, mx, my, 0.55f * p + 0.15f, 0.45f * p + 0.12f, leaf);
+        aaLine(mx, my, ex, ey, 0.45f * p + 0.12f, 0.12f * p + 0.08f, leaf);
+        aaLine(tx, ty - 0.3f * p, mx, my - 0.3f * p, 0.25f * p + 0.05f, 0.18f * p + 0.05f, lit, 0.8f);  // the sun on the top edge
+      }
+    }
+  }
+  // The car, easing toward the inside of each bend, the suspension gently bobbing.
+  float carX = 16 - curve * 1.6f, bob = 0.15f * fsin(t * 9) + 0.1f * fsin(t * 13.7f);
+  drawSportsCar(carX, 31.6f + bob, q);
+  gammaAll();
+}
+

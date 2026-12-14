@@ -1071,7 +1071,6 @@ void winText(int y, uint32_t c) {
       if (ROWS[r][x] == '#') setPx(2 + x, y + r, c);
 }
 
-void fxPursuit32();  // in calm.h
 // ---- Turbo Road: countdown, weave through traffic, take the trophy --------
 const char *const RACE_CAR[] = {"YRY", "RCR", "RRR", "RRR"};
 const char *const RACE_TRAFFIC[] = {"BBB", "BCB", "BBB", "RBR"};
@@ -2600,7 +2599,7 @@ void fxBark() {
   storyFade(LEN);
 }
 
-bool isStory(uint8_t fx) { return (fx >= FX_GARDEN && fx <= FX_SNOWMAN) || (fx >= FX_HATCH && fx <= FX_BARK) || fx == FX_PURSUIT; }
+bool isStory(uint8_t fx) { return (fx >= FX_GARDEN && fx <= FX_SNOWMAN) || (fx >= FX_HATCH && fx <= FX_BARK); }
 
 // ---- Dream: a never-ending series of random generative patterns ------------
 struct DreamRecipe {
