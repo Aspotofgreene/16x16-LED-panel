@@ -3158,7 +3158,7 @@ void fxDrive() {
   const float HZN = 17;  // the horizon, in 32nds
   float q = W / 32.0f, t = tsec, dt = min(sdt(), 0.1f);
   static float pos;
-  pos += 24 * dt;
+  pos += 13 * dt;
   // The road winds: the far end swings left and right.
   float curve = 0.85f * fsin(pos * 0.011f) + 0.45f * fsin(pos * 0.029f + 1.3f);
   float off = curve * 9;                     // how far the view has turned
@@ -3181,7 +3181,7 @@ void fxDrive() {
         // Dark clouds drifting across, their undersides blazing in the sunset.
         // A few big clouds drifting by: puffy dark tops, flat undersides
         // blazing orange and gold in the sunset.
-        for (int j = 0; j < 3; j++) {
+        for (int j = 0; j < (q > 0.6f ? 3 : 0); j++) {
           static const float CL[3][3] = {{6.8f, 7, 0}, {3.2f, 5.5f, 21}, {11.0f, 4.5f, 40}};  // height, width, spacing offset
           static const float LB[5][4] = {{-0.8f, 0.1f, 0.35f, 0.5f}, {-0.4f, -0.3f, 0.4f, 0.85f}, {0.1f, -0.55f, 0.45f, 1.0f},
                                          {0.55f, -0.2f, 0.4f, 0.75f}, {0.9f, 0.15f, 0.3f, 0.45f}};
@@ -3204,7 +3204,7 @@ void fxDrive() {
         float bxF = X - off * 0.8f + 96;
         int bi = (int)floorf(bxF / 2.6f);
         float bo = bxF - bi * 2.6f;
-        if (bo < 2.2f) {
+        if (bo < 2.2f && q > 0.6f) {
           float far = clamp01(fabsf(X - sunX) / 12);
           float bh = (1.5f + fwHash(bi * 7 + 1200) * 6) * (0.35f + 0.65f * far);
           if (Y > HZN - bh) {
@@ -3216,7 +3216,7 @@ void fxDrive() {
         }
       } else {
         // Below the horizon: the road, its barriers, and the sea either side.
-        float p = (Y - HZN) / (32 - HZN), z = 3 / p, half = 15 * p, cr = centre(p);
+        float p = (Y - HZN) / (32 - HZN), z = 3 / p, half = 19 * p + 1.0f, cr = centre(p);
         float aa = fabsf(X - cr), d = aa / half;
         bool band = (int)floorf((pos + z) * 0.45f) & 1;
         float lw = max(0.62f / q, 1.0f * p);
@@ -3247,8 +3247,9 @@ void fxDrive() {
     float dd = k * GAP - pos;
     if (dd < 3.3f) continue;
     float p = 3 / dd, gy = HZN + p * (32 - HZN), fog = clamp01(1 - p * 2.2f) * 0.55f;
+    if (q < 0.6f && p < 0.3f) continue;  // one panel: only the nearer ones, so it stays readable
     for (int side = -1; side <= 1; side += 2) {
-      float gx = centre(p) + side * 16.6f * p;
+      float gx = centre(p) + side * ((19 * p + 1.0f) * 1.14f + 0.5f);
       if (k % 3 == 0) {  // a street lamp, its arm reaching over the road
         uint32_t pc = lerpColor(0x6A5060, 0xC06A58, fog);
         aaLine(gx, gy, gx, gy - 24 * p, 0.45f * p + 0.15f, 0.3f * p + 0.12f, pc);
@@ -3273,8 +3274,27 @@ void fxDrive() {
     }
   }
   // The car, easing toward the inside of each bend, the suspension gently bobbing.
-  float carX = 16 - curve * 1.6f, bob = 0.15f * fsin(t * 9) + 0.1f * fsin(t * 13.7f);
-  drawSportsCar(carX, 31.6f + bob, q);
+  // Snapped to whole pixels so its shape never shimmers as it moves.
+  int carPx = (int)roundf((16 - curve * 1.6f) * q);
+  if (S > 1) drawSportsCar(carPx / q, 31.6f, q);
+  else {  // one panel: a small hand-drawn car, easier to read than a scaled one
+    static const char *const CAR[4] = {"..wDDw..", "HHHHHHHH", "LRKKKKRL", "TTssssTT"};
+    for (int r = 0; r < 4; r++)
+      for (int i = 0; i < 8; i++) {
+        int x = carPx - 4 + i, y = H - 4 + r;
+        switch (CAR[r][i]) {
+          case 'w': setPx(x, y, 0xD02028); break;
+          case 'D': setPx(x, y, 0x3A1620); break;
+          case 'H': setPx(x, y, 0xFF5038); break;
+          case 'R': setPx(x, y, 0xB01018); break;
+          case 'K': setPx(x, y, 0x1C0A0E); break;
+          case 'L': setPx(x, y, 0xFF8A60); break;
+          case 'T': setPx(x, y, 0x0E0A0C); break;
+          case 's': blendPx(x, y, 0x000000, 0.6f); break;
+        }
+      }
+    glow32((carPx - 3.5f) / q, 30, 3, 0x400806, 0.8f), glow32((carPx + 3.5f) / q, 30, 3, 0x400806, 0.8f);
+  }
   gammaAll();
 }
 
