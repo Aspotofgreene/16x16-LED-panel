@@ -937,109 +937,203 @@ void fxGalaxy() {
 // Slow, watchable things
 // ============================================================================
 
-// ---- Sand Garden: a rake draws patterns round the stones, a board smooths
-// them away, and the next pattern begins ----------------------------------
-void fxSandGarden() {
+// ---- Beach: a warm evening on the shore. Waves roll in, run up the sand
+// and slide back; the wind sways the palm, ruffles the umbrella and blows
+// sand along the beach; a sailboat drifts on the horizon and a gull glides by.
+void fxBeach() {
   float t = tsec;
-  const float CYC = 32, PER = 3;  // seconds per pattern, pixels between grooves
-  int n = (int)(t / CYC);
-  float p = pmod(t, CYC) / CYC;
-  int kind = n % 3;                                       // lines, waves, or a spiral
-  float draw = clamp01(p / 0.62f);                        // how far the rake has got
-  float wipe = p > 0.86f ? clamp01((p - 0.86f) / 0.12f) * 17 - 1 : -2;  // the smoothing board's row
-  static const float ST[2][3] = {{5, 6, 1.9f}, {12.5f, 12, 1.2f}};  // stones: x, y, radius
-  static const float ZONE[2] = {4.5f, 3};                            // ring width round each stone
-  // Which stone's rings a point belongs to (-1 for none).
-  auto zoneOf = [&](float x, float y, float &d) {
-    int best = -1;
-    float bm = 0;
+  const float HZN = 7.0f, WP = 8.0f;   // horizon row, seconds per wave
+  const float SUNX = 8.8f, SUNY = HZN - 0.5f;
+  // The wind: slow gusts that rise and fall.
+  float gust = clamp01(0.55f + 0.25f * fsin(t * 0.37f) + 0.15f * fsin(t * 0.93f + 1) + 0.05f * fsin(t * 2.3f));
+  // capsule() measures from the pixel's corner; the scene uses cx() (its centre).
+  auto cap = [](float ax, float ay, float bx, float by, float ra, float rb, uint32_t c, float a = 1) {
+    capsule(ax + 0.5f, ay + 0.5f, bx + 0.5f, by + 0.5f, ra, rb, c, a);
+  };
+  // Where the water's edge is at column X: each wave comes in, runs up the
+  // sand and slides back. Also gives the nearest crest out at sea.
+  auto waveAt = [&](float X, float &crest, float &crestK, float &fresh) {
+    float front = 10.3f;
+    crest = -9, crestK = 0, fresh = 0;
     for (int i = 0; i < 2; i++) {
-      float dd = sqrtf(sqf(x - ST[i][0]) + sqf(y - ST[i][1])), m = dd - ST[i][2] - ZONE[i];
-      if (m < bm) bm = m, best = i, d = dd;
+      float u = pmod(t / WP + i * 0.5f + X * 0.012f, 1);
+      float wob = 0.28f * fsin(X * 0.55f + i * 2.1f + 0.4f * fsin(t * 0.2f + i));
+      if (u < 0.45f) {  // rolling in, standing up as it nears the shore
+        float k = u / 0.45f;
+        crest = HZN + 0.9f + powf(k, 1.25f) * (10.2f - HZN - 0.9f) + wob * k, crestK = k;
+      } else {
+        float r = u < 0.62f ? smooth01((u - 0.45f) / 0.17f) : 1 - smooth01((u - 0.62f) / 0.38f);
+        float f = 10.3f + 1.9f * r + wob * 0.6f;
+        if (f > front) front = f, fresh = u < 0.62f ? 1 : 1 - (u - 0.62f) / 0.38f;
+      }
     }
-    return best;
+    return front;
   };
-  // Height of the raked sand (1 ridge, -1 groove).
-  auto height = [&](float x, float y) {
-    float dx = x - ST[0][0], dy = y - ST[0][1];
-    if (kind == 2) return fsin(sqrtf(dx * dx + dy * dy) * 2 * PI / PER - atan2f(dy, dx));
-    float d;
-    int z = zoneOf(x, y, d);
-    if (z >= 0) return fsin((d - ST[z][2]) * 2 * PI / PER - PI / 2);
-    return fsin((kind == 1 ? y + 1.1f * fsin(x * 0.5f) : y) * 2 * PI / PER);
-  };
-  // Rings are raked first, sweeping round each stone; then the lines, pass by
-  // pass, back and forth. The spiral is raked from the stone outwards.
-  float ringDraw = clamp01(draw / 0.3f), lineDraw = clamp01((draw - 0.3f) / 0.7f) * 6;
-  auto raked = [&](float x, float y) {
-    if (y <= wipe) return false;
-    float dx = x - ST[0][0], dy = y - ST[0][1];
-    if (kind == 2) return (sqrtf(dx * dx + dy * dy) + (atan2f(dy, dx) + PI) / (2 * PI) * PER) / 14 < draw;
-    float d;
-    int z = zoneOf(x, y, d);
-    if (z >= 0) return (atan2f(y - ST[z][1], x - ST[z][0]) + PI) / (2 * PI) < ringDraw * 2 - z;
-    int band = (int)(y + 0.5f) / 3, cur = lineDraw;
-    float f = lineDraw - cur;
-    return band < cur || (band == cur && (cur % 2 ? x > 16 - f * 17 : x < f * 17));
-  };
+  // The waves depend only on the column, so work them out once per column.
+  static float WF[32], WC[32], WK[32], WR[32];
+  for (int x = 0; x < W; x++) WF[x] = waveAt(cx(x), WC[x], WK[x], WR[x]);
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
       float X = cx(x), Y = cx(y);
-      bool r = raked(X, Y);
-      float h = r ? height(X, Y) : 0, h2 = r ? height(X - 0.6f, Y - 0.6f) : 0;
-      float lit = (h - h2) * 0.55f;  // slopes facing the light (top left) are brighter
-      uint32_t c = lerpColor(0xC4A874, 0xB49866, fwHash(x * 7 + y * 13 + 800));
-      c = lit > 0 ? lerpColor(c, 0xF0DCB0, lit) : lerpColor(c, 0x6A5236, -lit);
-      if (r && h < 0) c = lerpColor(c, 0x8A7048, -h * 0.3f);
+      uint32_t c;
+      if (Y < HZN) {
+        // The evening sky, deep blue above, pink, then peach at the horizon.
+        float k = clamp01(Y / HZN);
+        c = k < 0.55f ? lerpColor(0x2A2C74, 0xB0609A, k / 0.55f) : lerpColor(0xB0609A, 0xF8A070, (k - 0.55f) / 0.45f);
+        // The low sun, sitting on the sea.
+        float ds = sqrtf(sqf(X - SUNX) + sqf(Y - SUNY));
+        if (ds < 1.45f) c = lerpColor(c, lerpColor(0xFFF0B0, 0xFFB050, ds / 1.45f), clamp01((1.45f - ds) * S * 1.2f));
+        // Two bands of cloud drifting with the wind, lit from below.
+        const float CB[2][3] = {{2.4f, 1.1f, 0.25f}, {4.9f, 0.65f, 0.4f}};  // centre, thickness, speed
+        for (int b = 0; b < 2; b++) {
+          float e = 1 - fabsf(Y - CB[b][0]) / CB[b][1];
+          if (e <= 0) continue;
+          float dn = vnoise((X + t * CB[b][2]) * 0.3f + b * 17, Y * 0.8f + b * 5);
+          float a = clamp01((dn - 0.42f) * 3.2f) * clamp01(e * 1.8f);
+          uint32_t cc = lerpColor(0xD890B8, 0xFFC490, clamp01((Y - CB[b][0]) / CB[b][1] + 0.5f));
+          c = lerpColor(c, cc, a * 0.85f);
+        }
+      } else {
+        float crest = WC[x], crestK = WK[x], fresh = WR[x], front = WF[x];
+        if (Y < front) {
+          // The sea: sky-tinted far out, turquoise in the shallows.
+          float d = clamp01((Y - HZN) / (front - HZN));
+          c = lerpColor(lerpColor(0x7A5A98, 0x1A4C84, clamp01((Y - HZN) * 1.6f)), 0x1E9CA4, smooth01(d * 1.1f));
+          // Gentle swell lines moving toward the shore.
+          float sw = fsin((Y - HZN) * 3.2f - t * 1.4f + X * 0.12f);
+          c = lerpColor(c, 0x6AD0D4, clamp01(sw - 0.5f) * 1.2f * d);
+          // The sun's path across the water, glittering.
+          float pw = 0.7f + (Y - HZN) * 0.55f;
+          float on = clamp01(1 - fabsf(X - SUNX) / pw);
+          if (on > 0) {
+            float g = fwHash(x * 31 + y * 17 + (int)(t * 5 + x * 0.3f) * 101);
+            c = lerpColor(c, 0xFFD890, on * (0.25f + (g > 0.55f ? 0.6f : 0)) * (1 - d * 0.6f));
+          }
+          // The breaking crest: a white curl with a darker face just ahead of it.
+          float dc = Y - crest;
+          if (crestK > 0.15f) {
+            float cw = 0.45f + 0.35f * crestK;
+            if (fabsf(dc) < cw) c = lerpColor(c, 0xF4FAF8, clamp01((1 - fabsf(dc) / cw) * 1.6f) * clamp01(crestK * 1.6f));
+            else if (dc > cw && dc < cw + 0.9f) c = lerpColor(c, 0x0E4A64, 0.45f * crestK);
+          }
+          // Foam where the water runs up the sand.
+          float ff = Y - (front - 0.7f);
+          if (ff > 0) {
+            float lace = vnoise(X * 1.6f + t * 0.3f, Y * 2.2f);
+            c = lerpColor(c, 0xF4F8F0, clamp01(ff / 0.6f) * (0.6f + 0.4f * fresh) * (0.7f + 0.3f * lace));
+          }
+        } else {
+          // The sand, warm and grainy, darker where the sea has just been.
+          float k = clamp01((Y - 10) / 6);
+          c = lerpColor(lerpColor(0xE8C494, 0xD8AC78, k), 0xC89C68, fwHash(x * 7 + y * 13 + 800) * 0.6f);
+          c = lerpColor(c, 0xF4DCB0, clamp01(fsin(X * 0.8f + Y * 2.6f) - 0.6f) * 0.5f);  // wind ripples
+          float wet = clamp01(1 - (Y - front) / 0.9f) * 0.75f + (Y < 12.2f ? 0.2f : 0);
+          c = lerpColor(c, 0x8A6E52, clamp01(wet) * 0.6f);
+        }
+      }
       fb[y][x] = c;
     }
-  // A leaf drifts down and settles on the sand until the board sweeps it away.
-  float lp = clamp01((p - 0.3f) / 0.12f);
-  float lx = 2 + fwHash(n + 810) * 12, ly = 2 + fwHash(n + 811) * 11;
-  if (p > 0.3f && ly > wipe) {
-    float xx = lx + (1 - lp) * 3 * fsin(lp * 9), yy = lerpf(-1, ly, lp);
-    blendPxU(roundf(xx), roundf(yy), 0xC03810, 0.9f), blendPxU(roundf(xx) + 1, roundf(yy), 0xE07020, 0.7f);
+  softGlow(SUNX, SUNY, 6.5f, 0x5A2A14, 1.2f);
+
+  // A sailboat drifting along the horizon.
+  float bx = pmod(t * 0.07f + 4, 22) - 3;
+  cap(bx - 0.7f, HZN - 0.05f, bx + 0.7f, HZN - 0.05f, 0.28f, 0.2f, 0x2A2440);
+  cap(bx + 0.05f, HZN - 0.3f, bx + 0.15f, HZN - 1.9f, 0.45f, 0.06f, 0xF4ECE4);
+  // A gull now and then, gliding and flapping across the sky.
+  float gp = pmod(t, 26);
+  if (gp < 13) {
+    float gx = -2 + gp * 1.55f, gy = 1.8f + 0.6f * fsin(gp * 0.5f);
+    float fl = gp < 4 || (gp > 8 && gp < 10) ? fsin(t * 7) : 0.2f;
+    cap(gx, gy, gx - 1, gy - 0.3f - fl * 0.5f, 0.17f, 0.1f, 0x3A2C4C);
+    cap(gx, gy, gx + 1, gy - 0.3f - fl * 0.5f, 0.17f, 0.1f, 0x3A2C4C);
   }
-  // The stones, lit from the top left, casting shadows; moss on the big one.
-  for (int i = 0; i < 2; i++)
-    for (int y = floorf(nx(ST[i][1] - 3)); y <= ceilf(nx(ST[i][1] + 3)); y++)
-      for (int x = floorf(nx(ST[i][0] - 3)); x <= ceilf(nx(ST[i][0] + 3)); x++) {
-        float R = ST[i][2], dx = cx(x) - ST[i][0], dy = cx(y) - ST[i][1], d = sqrtf(dx * dx + dy * dy);
-        blendPx(x, y, 0x4A3A22, clamp01((R - sqrtf(sqf(dx - 0.9f) + sqf(dy - 1))) * S + 0.5f) * 0.55f);
-        float a = clamp01((R - d) * S + 0.5f);
-        if (a <= 0) continue;
-        uint32_t c = lerpColor(0xA0A0A8, 0x34343C, clamp01(0.5f + (dx + dy) / (2.4f * R)));
-        c = lerpColor(c, 0x2A2A30, vnoise(cx(x) * 1.5f + i * 9, cx(y) * 1.5f) * 0.35f);
-        if (i == 0 && dy < -0.6f && fwHash(x * 5 + y + 830) > 0.45f) c = lerpColor(c, 0x4A7A30, 0.7f);
-        blendPx(x, y, c, a);
-      }
-  // The rake at work: a wooden head with tines, and its handle.
-  if (draw < 1 && p < 0.62f) {
-    float rx, ry, ax, ay, bx = -0.45f, by = -0.9f;  // head position, head direction, handle direction
-    if (kind == 2) {
-      float f = pmod(draw * 14 / PER, 1), a = f * 2 * PI - PI, rr = draw * 14 - f * PER;
-      rx = ST[0][0] + rr * fcos(a), ry = ST[0][1] + rr * fsin(a), ax = fcos(a), ay = fsin(a);
-    } else if (ringDraw < 1) {
-      int z = ringDraw < 0.5f ? 0 : 1;
-      float a = (ringDraw * 2 - z) * 2 * PI - PI, rr = ST[z][2] + ZONE[z] * 0.5f;
-      rx = ST[z][0] + rr * fcos(a), ry = ST[z][1] + rr * fsin(a), ax = fcos(a), ay = fsin(a);
-    } else {
-      int cur = min(5, (int)lineDraw);
-      float f = lineDraw - (int)lineDraw, mx = cur % 2 ? -1 : 1;
-      rx = cur % 2 ? 16 - f * 17 : f * 17, ry = cur * 3 + 1, ax = 0, ay = 1, bx = -mx * 0.6f, by = -0.8f;
+
+  // The umbrella's shadow and a few shells on the sand.
+  const float UX = 12.3f, UY = 10.4f, UR = 2.5f;  // canopy centre, its half-width
+  for (int y = floorf(nx(12.8f)); y <= ceilf(nx(15.4f)); y++)
+    for (int x = floorf(nx(UX - 1.5f)); x <= ceilf(nx(UX + 4)); x++) {
+      float e = 1 - sqrtf(sqf((cx(x) - UX - 0.6f) / 2.4f) + sqf((cx(y) - 14.6f) / 0.9f));
+      blendPx(x, y, 0x6A4A34, clamp01(e * 2.5f) * 0.45f);
     }
-    for (float k = -1.25f; k <= 1.25f; k += SK) blendPx(roundf(nx(rx + ax * k)), roundf(nx(ry + ay * k)), 0x5A3818, 0.9f);
-    if (S > 1)  // the rake's tines, combing the sand
-      for (float k = -1; k <= 1; k += 0.5f) blendPx(roundf(nx(rx + ax * k - bx * 0.6f)), roundf(nx(ry + ay * k - by * 0.6f)), 0x3A2410, 0.7f);
-    for (float s = 1; s < 7; s += SK) blendPx(roundf(nx(rx + bx * s)), roundf(nx(ry + by * s)), 0x8A6030, 0.8f);
+  if (S > 1) {
+    blendPx(nx(3.8f), nx(14.6f), 0xF8D4C8, 0.9f), blendPx(nx(3.8f) + 1, nx(14.6f), 0xE0A898, 0.8f);
+    blendPx(nx(8.6f), nx(13.2f), 0xFFF0E0, 0.8f);
+    blendPx(nx(6.2f), nx(15.4f), 0xE8B0A0, 0.8f);
   }
-  // The smoothing board, drawn across the sand.
-  if (wipe > -1 && wipe < 16) {
-    int wy = roundf(nx(wipe));
-    for (int x = 0; x < W; x++)
-      for (int j = 0; j < S; j++) blendPx(x, wy - j, j ? 0x8A5A2C : 0x6A4420, 0.85f);
-    for (float s = 1; s < 5; s += SK) blendPx(roundf(nx(7 + s / 2)), roundf(nx(roundf(wipe) - s)), 0x8A6030, 0.8f);
+  // Sand blown along the beach in the gusts.
+  for (int i = 0; i < 7; i++) {
+    float h = fwHash(i * 7 + 900), h2 = fwHash(i * 7 + 901);
+    float px = pmod(t * (4 + h * 3) + h * 40, 24) - 4, py = 11.8f + h2 * 3.8f + 0.25f * fsin(t * 3 + i);
+    float a = clamp01((gust - 0.45f) * 2.5f) * 0.6f;
+    if (a > 0) cap(px - 1.2f, py + 0.1f, px, py, 0.1f, 0.18f, 0xFFEAC4, a);
   }
+
+  // A deck chair beside the umbrella, striped blue and white.
+  for (int k = 0; k < 6; k++) {  // the seat, from the foot toward the back
+    float a0 = k / 6.0f, a1 = (k + 1) / 6.0f;
+    cap(lerpf(11.6f, 8.6f, a0), 13.7f, lerpf(11.6f, 8.6f, a1), 13.7f, 0.3f, 0.3f, k & 1 ? 0xE8E8F0 : 0x2E58B4);
+  }
+  for (int k = 0; k < 4; k++) {  // the reclined back
+    float a0 = k / 4.0f, a1 = (k + 1) / 4.0f;
+    cap(lerpf(8.6f, 7.8f, a0), lerpf(13.7f, 11.6f, a0), lerpf(8.6f, 7.8f, a1), lerpf(13.7f, 11.6f, a1), 0.3f, 0.3f, k & 1 ? 0xE8E8F0 : 0x2E58B4);
+  }
+  cap(8.9f, 13.9f, 9.0f, 14.9f, 0.13f, 0.13f, 0x9A9AA4), cap(11.3f, 13.9f, 11.4f, 14.9f, 0.13f, 0.13f, 0x9A9AA4);
+  // The umbrella: a pole and a red and white canopy that ruffles in the wind.
+  float lean = 0.25f * gust;
+  cap(UX + 0.5f, 15.4f, UX + lean, UY - 1, 0.2f, 0.16f, 0xD8D0C8);
+  for (int y = floorf(nx(UY - 2.6f)); y <= ceilf(nx(UY + 0.9f)); y++)
+    for (int x = floorf(nx(UX - UR - 0.6f)); x <= ceilf(nx(UX + UR + 0.6f)); x++) {
+      float X = cx(x) - UX - lean, Y = cx(y) - UY;
+      float rx = X / UR;
+      // The scalloped hem flaps with the gusts.
+      float hem = 0.35f * (1 - fabsf(pmod(rx * 2.5f + 0.5f, 1) - 0.5f) * 2) + gust * 0.22f * fsin(t * 9 + X * 2.2f);
+      float top = -2.1f * sqrtf(clamp01(1 - rx * rx));
+      float a = clamp01((fabsf(rx) < 1 ? min(Y - top, hem - Y) : -1) * S + 0.5f);
+      if (a <= 0) continue;
+      int stripe = (int)floorf(atan2f(X, Y + 2.3f) / 0.36f + 8) & 1;
+      uint32_t c = stripe ? 0xF0E8E0 : 0xD42630;
+      c = lerpColor(c, 0x400810, clamp01(rx * 0.45f + 0.15f));  // shade away from the sun
+      if (Y > hem - 0.45f) c = lerpColor(c, 0x400810, 0.3f);  // the underside of the hem
+      blendPx(x, y, c, a);
+    }
+  cap(UX + lean, UY - 2.1f, UX + lean, UY - 2.6f, 0.18f, 0.12f, 0xD8D0C8);
+
+  // The palm tree, leaning over the beach and bending with the wind.
+  float sway = gust * 0.7f + 0.18f * fsin(t * 1.9f) * gust;
+  float px0 = 1.7f, py0 = 16.6f, px1 = 0.9f, py1 = 9.5f, px2 = 2.9f + sway * 0.3f, py2 = 4.2f;
+  float lx = px0, ly = py0;
+  for (int k = 1; k <= 12; k++) {
+    float u = k / 12.0f, v = 1 - u;
+    float qx = v * v * px0 + 2 * v * u * px1 + u * u * px2, qy = v * v * py0 + 2 * v * u * py1 + u * u * py2;
+    float r = lerpf(0.75f, 0.42f, u);
+    cap(lx, ly, qx, qy, r, r, k & 1 ? 0x5A3820 : 0x6E4828);
+    if (S > 1) cap(lx + r * 0.5f, ly, qx + r * 0.5f, qy, r * 0.35f, r * 0.35f, 0x9A6A3A, 0.7f);  // the sunlit side
+    lx = qx, ly = qy;
+  }
+  // Fronds: each arcs out, droops at the tip and is pushed along by the wind.
+  static const float FA[7] = {-2.95f, 2.55f, -2.1f, -1.05f, -0.25f, 0.55f, 1.6f}, FL[7] = {3.6f, 3.4f, 3.0f, 3.2f, 4.0f, 3.6f, 2.6f};
+  for (int i = 0; i < 7; i++) {
+    float a = FA[i], L = FL[i] * (S > 1 ? 1 : 0.9f);
+    float wind = gust * 0.8f + gust * 0.3f * fsin(t * 3.3f + i * 1.7f);
+    float qx = px2, qy = py2;
+    for (int k = 1; k <= 6; k++) {
+      float s = L * k / 6.0f, f = s * s / L;
+      float nxp = px2 + fcos(a) * s + wind * f * 0.6f, nyp = py2 + fsin(a) * s + 0.85f * f - wind * f * 0.15f;
+      float r = S > 1 ? lerpf(0.42f, 0.12f, k / 6.0f) : lerpf(0.55f, 0.35f, k / 6.0f);
+      uint32_t c = lerpColor(0x1C4A22, 0x3E8A34, k / 6.0f);
+      cap(qx, qy, nxp, nyp, r, r * 0.8f, c);
+      if (S > 1 && k > 1) {  // leaflets hanging from both sides
+        float dx = nxp - qx, dy = nyp - qy, dl = sqrtf(dx * dx + dy * dy) + 1e-4f;
+        float lx2 = -dy / dl, ly2 = dx / dl, ll = 0.7f * (1 - k / 7.0f) + 0.3f;
+        cap(nxp, nyp, nxp + lx2 * ll + dx * 0.3f, nyp + ly2 * ll + 0.35f, 0.13f, 0.07f, 0x2A6A2A, 0.6f);
+        cap(nxp, nyp, nxp - lx2 * ll + dx * 0.3f, nyp - ly2 * ll + 0.35f, 0.13f, 0.07f, 0x2A6A2A, 0.6f);
+      }
+      qx = nxp, qy = nyp;
+    }
+  }
+  // Coconuts in the crown.
+  cap(px2 - 0.35f, py2 + 0.45f, px2 - 0.35f, py2 + 0.45f, 0.38f, 0.38f, 0x3A2812);
+  cap(px2 + 0.4f, py2 + 0.55f, px2 + 0.4f, py2 + 0.55f, 0.34f, 0.34f, 0x4A3418);
   gammaAll();
 }
 

@@ -3,7 +3,7 @@
 Firmware for an ESP32-S3 driving a 16×16 WS2812B (NeoPixel) LED matrix. It has a
 clock, scrolling text, pictures, dozens of animated effects, little animated
 stories, and a set of calm ambient scenes (fireflies, koi pond, candle, campfire,
-rainy window, jellyfish, ink in water, tide pool, sand garden, hourglass and more).
+rainy window, jellyfish, ink in water, tide pool, beach, hourglass and more).
 Everything is controlled from a web page served by the panel itself.
 
 ## Hardware

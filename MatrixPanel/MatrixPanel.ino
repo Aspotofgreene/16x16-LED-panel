@@ -95,7 +95,7 @@ enum Effect {
   FX_PUNCH, FX_WEB, FX_IRON, FX_SKY, FX_BAT, FX_SHIELD, FX_SMASH, FX_SPARK, FX_ANT, FX_THUNDER, FX_ARROW, FX_BARK,  // heroes
   FX_CLOUDS,
   FX_FIREFLIES, FX_KOI, FX_LEAVES, FX_CANDLE, FX_CAMPFIRE, FX_RAINYWIN, FX_MOONRISE, FX_JELLY,
-  FX_INK, FX_TIDEPOOL, FX_KALEIDO, FX_GALAXY, FX_SANDGARDEN, FX_HOURGLASS, FX_BREATHEGUIDE,  // more calm
+  FX_INK, FX_TIDEPOOL, FX_KALEIDO, FX_GALAXY, FX_BEACH, FX_HOURGLASS, FX_BREATHEGUIDE,  // more calm
   FX_NEWYEAR, FX_BIRTHDAY, FX_ANNIVERSARY,  // more seasonal
   FX_PURSUIT,  // Police Chase
   FX_COUNT
@@ -1727,7 +1727,7 @@ bool fxHiRes(uint8_t e) {
     case FX_RAIN: case FX_BOUNCE: case FX_SPIRAL: case FX_RIPPLES: case FX_CLOUDS: case FX_BREATHE:
     case FX_FIREFLIES: case FX_KOI: case FX_LEAVES: case FX_CANDLE: case FX_CAMPFIRE: case FX_RAINYWIN:
     case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
-    case FX_SANDGARDEN: case FX_HOURGLASS: case FX_BREATHEGUIDE:
+    case FX_BEACH: case FX_HOURGLASS: case FX_BREATHEGUIDE:
     case FX_HALLOWEEN: case FX_SNOW: case FX_HEARTS: case FX_NEWYEAR: case FX_BIRTHDAY: case FX_ANNIVERSARY:
     case FX_DREAM: case FX_VOLCANO: case FX_ROCKET: case FX_FISH: case FX_GARDEN: case FX_DAY: case FX_PURSUIT:
       return true;
@@ -1797,7 +1797,7 @@ void drawEffect() {
     case FX_TIDEPOOL: fxTidePool(); break;
     case FX_KALEIDO: fxKaleido(); break;
     case FX_GALAXY: fxGalaxy(); break;
-    case FX_SANDGARDEN: fxSandGarden(); break;
+    case FX_BEACH: fxBeach(); break;
     case FX_HOURGLASS: fxHourglass(); break;
     case FX_BREATHEGUIDE: fxBreatheGuide(); break;
     case FX_NEWYEAR: fxNewYear(); break;
