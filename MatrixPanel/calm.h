@@ -942,7 +942,7 @@ void fxGalaxy() {
 // sand along the beach; a sailboat drifts on the horizon and a gull glides by.
 void fxBeach() {
   float t = tsec;
-  const float HZN = 7.0f, WP = 8.0f;   // horizon row, seconds per wave
+  const float HZN = 7.0f, WP = 22.0f;  // horizon row, seconds per wave (two waves in turn)
   const float SUNX = 8.8f, SUNY = HZN - 0.5f;
   // The wind: slow gusts that rise and fall.
   float gust = clamp01(0.55f + 0.25f * fsin(t * 0.37f) + 0.15f * fsin(t * 0.93f + 1) + 0.05f * fsin(t * 2.3f));
@@ -958,13 +958,14 @@ void fxBeach() {
     for (int i = 0; i < 2; i++) {
       float u = pmod(t / WP + i * 0.5f + X * 0.012f, 1);
       float wob = 0.28f * fsin(X * 0.55f + i * 2.1f + 0.4f * fsin(t * 0.2f + i));
-      if (u < 0.45f) {  // rolling in, standing up as it nears the shore
-        float k = u / 0.45f;
+      if (u < 0.4f) {  // rolling in, standing up as it nears the shore
+        float k = u / 0.4f;
         crest = HZN + 0.9f + powf(k, 1.25f) * (10.2f - HZN - 0.9f) + wob * k, crestK = k;
       } else {
-        float r = u < 0.62f ? smooth01((u - 0.45f) / 0.17f) : 1 - smooth01((u - 0.62f) / 0.38f);
+        // A slow, smooth wash up the sand, then a long gentle slide back.
+        float r = u < 0.6f ? smooth01((u - 0.4f) / 0.2f) : 1 - smooth01((u - 0.6f) / 0.4f);
         float f = 10.3f + 1.9f * r + wob * 0.6f;
-        if (f > front) front = f, fresh = u < 0.62f ? 1 : 1 - (u - 0.62f) / 0.38f;
+        if (f > front) front = f, fresh = u < 0.6f ? 1 : 1 - (u - 0.6f) / 0.4f;
       }
     }
     return front;
@@ -1000,7 +1001,7 @@ void fxBeach() {
           float d = clamp01((Y - HZN) / (front - HZN));
           c = lerpColor(lerpColor(0x7A5A98, 0x1A4C84, clamp01((Y - HZN) * 1.6f)), 0x1E9CA4, smooth01(d * 1.1f));
           // Gentle swell lines moving toward the shore.
-          float sw = fsin((Y - HZN) * 3.2f - t * 1.4f + X * 0.12f);
+          float sw = fsin((Y - HZN) * 3.2f - t * 0.6f + X * 0.12f);
           c = lerpColor(c, 0x6AD0D4, clamp01(sw - 0.5f) * 1.2f * d);
           // The sun's path across the water, glittering.
           float pw = 0.7f + (Y - HZN) * 0.55f;
@@ -1019,7 +1020,7 @@ void fxBeach() {
           // Foam where the water runs up the sand.
           float ff = Y - (front - 0.7f);
           if (ff > 0) {
-            float lace = vnoise(X * 1.6f + t * 0.3f, Y * 2.2f);
+            float lace = vnoise(X * 1.6f + t * 0.15f, Y * 2.2f);
             c = lerpColor(c, 0xF4F8F0, clamp01(ff / 0.6f) * (0.6f + 0.4f * fresh) * (0.7f + 0.3f * lace));
           }
         } else {
@@ -2299,68 +2300,95 @@ void fxAnniversary() {
   gammaAll();
 }
 
-// ---- Breathe: a soft glow in your chosen colour breathes slowly in and out.
-// Breathing in, light gathers into the middle and little motes of light are
-// drawn inwards; it holds for a moment with a shimmer, then breathing out, the
-// glow eases away and sends a gentle ring rippling out to the edges. Slowly
-// swirling shades of the colour drift behind the whole time. ---------------
-void fxBreathe() {
+// ---- Hot Air Balloons: striped balloons drift slowly across a sunrise sky
+// over rolling hills, near ones bigger and faster than far ones. Now and
+// then a burner flares, lighting the balloon from inside, and it lifts a
+// little. Soft clouds drift by and mist lies between the hills. -----------
+void fxBalloons() {
   float t = tsec;
-  const float IN = 3.6f, HOLD = 0.9f, OUT = 4.6f, REST = 0.7f, CYC = IN + HOLD + OUT + REST;
-  float p = pmod(t, CYC), b;
-  if (p < IN) b = smooth01(p / IN);
-  else if (p < IN + HOLD) b = 1;
-  else if (p < IN + HOLD + OUT) b = 1 - smooth01((p - IN - HOLD) / OUT);
-  else b = 0;
-  uint32_t c = cfg.color;
-  uint32_t r = c >> 16 & 255, g = c >> 8 & 255, bl = c & 255;
-  if (r + g + bl < 60) c = 0x5674DA, r = 0x56, g = 0x74, bl = 0xDA;  // too dark to glow
-  // Two neighbouring shades of the colour for the swirling background.
-  uint32_t shadeA = lerpColor(c, (g << 16) | (bl << 8) | r, 0.35f);
-  uint32_t shadeB = lerpColor(c, (bl << 16) | (r << 8) | g, 0.35f);
-  const float CX = 7.5f, CY = 7.5f;
-  float R = 2.8f + 3.4f * b;  // the glow's size
+  const float SUNX = 11.5f, SUNY = 10.6f;
+  auto cap = [](float ax, float ay, float bx, float by, float ra, float rb, uint32_t c, float a = 1) {
+    capsule(ax + 0.5f, ay + 0.5f, bx + 0.5f, by + 0.5f, ra, rb, c, a);
+  };
+  auto hill = [&](float X, int layer) {  // the top of each hill layer at column X
+    static const float HB[3][4] = {{10.6f, 0.9f, 0.35f, 1}, {12.0f, 1.1f, 0.5f, 3}, {13.6f, 0.9f, 0.7f, 7}};
+    const float *h = HB[layer];
+    return h[0] - h[1] * fsin(X * h[2] * 0.5f + h[3]) - h[1] * 0.5f * fsin(X * h[2] * 1.3f + h[3] * 2);
+  };
+  // Sky, sun, clouds and hills.
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
       float X = cx(x), Y = cx(y);
-      float n = vnoise(X * 0.22f + t * 0.12f, Y * 0.22f - t * 0.07f);
-      float m = vnoise(X * 0.15f - t * 0.05f + 9, Y * 0.15f + t * 0.09f + 4);
-      float d = sqrtf(sqf(X - CX) + sqf(Y - CY));
-      float lvl = 0.12f + 0.24f * m + 0.18f * b * clamp01(1 - d / 11);
-      fb[y][x] = bScale(lerpColor(shadeA, shadeB, n), lvl);
-      // The glow itself, whiter in the middle at the top of the breath.
-      float core = clamp01(1 - d / R);
-      core *= core;
-      if (core > 0) fb[y][x] = lerpColor(fb[y][x], lerpColor(c, 0xFFFFFF, core * 0.4f * b), core * (0.65f + 0.33f * b));
-    }
-  softGlow(CX, CY, R + 3, c, 0.2f + 0.3f * b);
-  // The ring sent out on each breath out.
-  float e = p - IN - HOLD;
-  if (e >= 0 && e < 3.4f) {
-    float rr = 3 + e * 3.1f, a = (1 - e / 3.4f) * 0.5f;
-    uint32_t rc = lerpColor(c, 0xFFFFFF, 0.35f);
-    for (int y = 0; y < H; y++)
-      for (int x = 0; x < W; x++) {
-        float d = sqrtf(sqf(cx(x) - CX) + sqf(cx(y) - CY));
-        blendPx(x, y, rc, clamp01(1 - fabsf(d - rr) * 1.1f * S) * a);
+      float k = clamp01(Y / 11);
+      uint32_t c = k < 0.6f ? lerpColor(0x3E6CB4, 0x9AB0D8, k / 0.6f) : lerpColor(0x9AB0D8, 0xFFC898, (k - 0.6f) / 0.4f);
+      float ds = sqrtf(sqf(X - SUNX) + sqf(Y - SUNY));
+      if (ds < 1.6f) c = lerpColor(c, 0xFFF2C0, clamp01((1.6f - ds) * S * 1.2f));
+      // Soft clouds in two drifting bands.
+      for (int b = 0; b < 2; b++) {
+        float cy = b ? 6.2f : 2.6f, e = 1 - fabsf(Y - cy) / (b ? 0.9f : 1.3f);
+        if (e <= 0) continue;
+        float n = vnoise((X + t * (0.12f + b * 0.08f)) * 0.3f + b * 13, Y * 0.7f + b * 4);
+        c = lerpColor(c, b ? 0xFFE0D0 : 0xF4F0F8, clamp01((n - 0.45f) * 3) * clamp01(e * 2) * 0.8f);
       }
-  }
-  // Motes of light circling slowly, drawn in as it breathes in.
-  uint32_t mc = lerpColor(c, 0xFFFFFF, 0.6f);
-  for (int i = 0; i < 12; i++) {
-    float h1 = fwHash(i * 13 + 701), h2 = fwHash(i * 13 + 702);
-    float a = i * 2.4f + t * (0.12f + 0.12f * h1) * (i % 2 ? 1 : -1);
-    float rad = (4.5f + 3.5f * h2) * (1 - 0.6f * b) + 0.4f * fsin(t * 0.7f + i);
-    float tw = 0.5f + 0.5f * fsin(t * (1.3f + h1) + i * 1.9f);
-    if (S > 1) addAAU(CX + rad * fcos(a), CY + rad * fsin(a), bScale(mc, 0.4f + 0.6f * tw));  // smooth gliding motes
-    else blendPx(roundf(CX + rad * fcos(a)), roundf(CY + rad * fsin(a)), mc, 0.3f + 0.45f * tw);
-  }
-  // A shimmer of sparkles at the top of the breath.
-  if (p >= IN - 0.3f && p < IN + HOLD + 0.3f) {
-    float k = clamp01(1 - fabsf(p - IN - HOLD / 2) / (HOLD / 2 + 0.3f));
-    for (int i = 0; i < 4; i++) {
-      float a = t * 1.6f + i * 1.571f;
-      blendPx(roundf(nx(CX + (R - 0.5f) * fcos(a))), roundf(nx(CY + (R - 0.5f) * fsin(a))), 0xFFFFFF, k * 0.85f);
+      // Three layers of hills, hazier further away, with mist in between.
+      static const uint32_t HC[3][2] = {{0x5A8AA0, 0x5A8A90}, {0x4A9A48, 0x3A8438}, {0x2E7030, 0x24602A}};
+      for (int l = 0; l < 3; l++) {
+        float top = hill(X, l);
+        if (Y > top) {
+          c = lerpColor(HC[l][0], HC[l][1], clamp01((Y - top) / 3));
+          if (l < 2) c = lerpColor(c, 0xF0D8C8, clamp01(1 - (Y - top) / 1.2f) * (l ? 0.2f : 0.25f));  // sunlit ridge
+          if (l == 2 && S > 1 && fwHash(x * 13 + y * 7 + 1500) > 0.9f) c = 0x1C4A20;   // trees and bushes
+        }
+        // Mist resting in the valley in front of each layer.
+        if (l < 2 && Y > hill(X, l) && Y < hill(X, l + 1) + 0.2f)
+          c = lerpColor(c, 0xF8E8E0, clamp01((Y - hill(X, l)) / 2.5f) * 0.15f);
+      }
+      fb[y][x] = c;
+    }
+  softGlow(SUNX, SUNY, 6, 0x503018, 1);
+
+  // The balloons, far ones first.
+  static const float BL[4][4] = {{0.55f, 3.0f, 0, 0}, {0.75f, 6.2f, 9, 1}, {1.0f, 3.6f, 4, 2}, {1.3f, 5.4f, 15, 3}};  // size, height, start, colours
+  static const uint32_t PAL[4][2] = {{0xE03030, 0xF8D040}, {0xF07020, 0x7A2A90}, {0x30A060, 0xF08A30}, {0xC02870, 0xF8A0C0}};
+  for (auto &bl : BL) {
+    float s = bl[0], R = 2.0f * s * (S > 1 ? 1 : 1.2f);
+    int pi = (int)bl[3];
+    float bx = pmod(bl[2] + t * 0.22f * s, 16 + 6 * R) - 3 * R;
+    // A burst from the burner every so often, lifting the balloon a touch.
+    float cyc = pmod(t + pi * 3.7f, 9 + pi), burn = cyc < 1.2f ? smooth01(cyc / 0.2f) * (1 - smooth01((cyc - 0.9f) / 0.3f)) : 0;
+    float by = bl[1] + 0.5f * fsin(t * 0.25f + pi * 1.7f) - 0.35f * smooth01(min(cyc, 3.0f) / 3) * (cyc < 6 ? 1 : 0);
+    float haze = (1 - s) * 0.35f;
+    for (int y = (int)floorf(nx(by - R - 0.5f)); y <= (int)ceilf(nx(by + 1.35f * R + 0.5f)); y++)
+      for (int x = (int)floorf(nx(bx - R - 0.5f)); x <= (int)ceilf(nx(bx + R + 0.5f)); x++) {
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        float X = cx(x) - bx, Y = cx(y) - by, w;
+        if (Y <= 0) w = sqrtf(max(0.0f, R * R - Y * Y));
+        else {
+          float kk = Y / (1.3f * R);
+          if (kk > 1) continue;
+          w = R * fcos(kk * 1.25f);
+        }
+        float a = clamp01((w - fabsf(X)) * S + 0.5f);
+        if (a <= 0) continue;
+        float u = clamp01((X / max(w, 0.01f) + 1) / 2);  // 0 left .. 1 right
+        int gore = (int)floorf((asinf(constrain(X / max(w, 0.01f), -1.0f, 1.0f)) + PI / 2) / (PI / (S > 1 ? 6 : 4)));
+        uint32_t c = PAL[pi][gore & 1];
+        if (S > 1 && fabsf(Y + 0.15f * R) < 0.18f) c = 0xF8F0E0;  // a band round its middle
+        c = lerpColor(c, 0xFFFFFF, u * 0.25f);                    // lit by the sun on the right
+        c = lerpColor(c, 0x201830, (1 - u) * 0.35f);              // shade on the left
+        if (burn > 0) c = lerpColor(c, 0xFFB050, burn * 0.45f * clamp01(Y / R + 0.6f));  // glowing from within
+        c = lerpColor(c, 0xB8C8E0, haze);
+        blendPx(x, y, c, a);
+      }
+    // Ropes and the basket.
+    float my = by + 1.3f * R, ky = by + 1.85f * R;
+    uint32_t rope = lerpColor(0x4A3828, 0xB8C8E0, haze), wood = lerpColor(0x8A5A30, 0xB8C8E0, haze);
+    cap(bx - 0.32f * R, my - 0.1f, bx - 0.22f * R, ky, 0.06f, 0.06f, rope, 0.8f);
+    cap(bx + 0.32f * R, my - 0.1f, bx + 0.22f * R, ky, 0.06f, 0.06f, rope, 0.8f);
+    cap(bx - 0.22f * R, ky + 0.2f * s, bx + 0.22f * R, ky + 0.2f * s, 0.28f * s, 0.28f * s, wood);
+    if (burn > 0) {  // the burner's flame and glow
+      cap(bx, my + 0.15f, bx, my - 0.25f * s, 0.2f * s, 0.06f, 0xFFD070, burn);
+      softGlow(bx, my, 1.2f + R * 0.8f, 0x603010, burn);
     }
   }
   gammaAll();

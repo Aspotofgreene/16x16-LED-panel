@@ -84,7 +84,7 @@ inline float fcos(float x) { return fsin(x + 1.5707963f); }
 enum Mode { MODE_EFFECT, MODE_CLOCK, MODE_TEXT, MODE_IMAGE };
 enum Effect {
   FX_SOLID, FX_RAINBOW, FX_PLASMA, FX_FIRE, FX_MATRIX, FX_TWINKLE, FX_LIFE,
-  FX_AURORA, FX_LAVA, FX_OCEAN, FX_SUNSET, FX_BREATHE,
+  FX_AURORA, FX_LAVA, FX_OCEAN, FX_SUNSET, FX_BALLOONS,
   FX_STARS, FX_FIREWORKS, FX_RAIN, FX_BOUNCE, FX_SPIRAL, FX_RIPPLES, FX_SNAKE,
   FX_HALLOWEEN, FX_SNOW, FX_CHASE, FX_HEARTS,
   FX_GARDEN, FX_ROCKET, FX_FISH, FX_DAY, FX_CAT, FX_SNOWMAN,  // stories (keep together)
@@ -843,7 +843,7 @@ void fxSunset() {
     }
 }
 
-// fxBreathe lives in calm.h.
+// fxBalloons lives in calm.h.
 
 // ---- Lively effects ---------------------------------------------------------
 // Warp flight: stars streak past, with a faint nebula and the odd hyperspace jump.
@@ -1724,7 +1724,7 @@ bool fxHiRes(uint8_t e) {
   switch (e) {
     case FX_RAINBOW: case FX_PLASMA: case FX_FIRE: case FX_MATRIX: case FX_TWINKLE: case FX_LIFE:
     case FX_AURORA: case FX_LAVA: case FX_OCEAN: case FX_SUNSET: case FX_STARS: case FX_FIREWORKS:
-    case FX_RAIN: case FX_BOUNCE: case FX_SPIRAL: case FX_RIPPLES: case FX_CLOUDS: case FX_BREATHE:
+    case FX_RAIN: case FX_BOUNCE: case FX_SPIRAL: case FX_RIPPLES: case FX_CLOUDS: case FX_BALLOONS:
     case FX_FIREFLIES: case FX_KOI: case FX_LEAVES: case FX_CANDLE: case FX_CAMPFIRE: case FX_RAINYWIN:
     case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
     case FX_BEACH: case FX_HOURGLASS: case FX_BREATHEGUIDE:
@@ -1748,7 +1748,7 @@ void drawEffect() {
     case FX_LAVA:      fxLava(); break;
     case FX_OCEAN:     fxOcean(); break;
     case FX_SUNSET:    fxSunset(); break;
-    case FX_BREATHE:   fxBreathe(); break;
+    case FX_BALLOONS:  fxBalloons(); break;
     case FX_STARS:     fxStars(); break;
     case FX_FIREWORKS: fxFireworks(); break;
     case FX_RAIN:      fxRain(); break;
