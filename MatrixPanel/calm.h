@@ -2357,6 +2357,8 @@ void fxBalloons() {
     // A burst from the burner every so often, lifting the balloon a touch.
     float cyc = pmod(t + pi * 3.7f, 9 + pi), burn = cyc < 1.2f ? smooth01(cyc / 0.2f) * (1 - smooth01((cyc - 0.9f) / 0.3f)) : 0;
     float by = bl[1] + 0.5f * fsin(t * 0.25f + pi * 1.7f) - 0.35f * smooth01(min(cyc, 3.0f) / 3) * (cyc < 6 ? 1 : 0);
+    // Locked to whole pixels, so its stripes and band never flicker as it drifts.
+    bx = cx((int)roundf(nx(bx))), by = cx((int)roundf(nx(by)));
     float haze = (1 - s) * 0.35f;
     for (int y = (int)floorf(nx(by - R - 0.5f)); y <= (int)ceilf(nx(by + 1.35f * R + 0.5f)); y++)
       for (int x = (int)floorf(nx(bx - R - 0.5f)); x <= (int)ceilf(nx(bx + R + 0.5f)); x++) {
