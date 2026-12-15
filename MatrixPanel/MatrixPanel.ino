@@ -154,14 +154,17 @@ float fpsNow = 0, drawMs = 0;  // measured frame rate, and time spent drawing ea
 uint8_t lastMode = 255, lastEffect = 255;
 bool fxFresh = true;         // true on the first frame of an effect
 uint8_t fadeLevel = 255;     // dims the whole panel (kept at full; transitions blend instead)
-// Transitions: when the picture changes, the last frame shown melts into the
-// new one with a randomly chosen style (crossfade, dissolve, sweep or ripple).
+// Transitions: when the picture changes, the last frame shown gives way to
+// the new one with a randomly chosen style (slide, iris, melt, blinds, clock
+// sweep, sparkle or zoom).
 #define TRANS_MS       1600
 // These are at the LEDs' size (16 or 32 square), whatever the canvas is.
 int ON = PW;                 // output size: PW, or 2 * PW for four panels
 uint32_t shownFb[MAXN][MAXN];  // what is on the LEDs right now
 uint32_t prevFb[MAXN][MAXN];   // the frame we are transitioning away from
 uint8_t transN[MAXN][MAXN];    // per-pixel delay for the current transition style
+uint32_t transTmp[MAXN][MAXN]; // the new frame, while a transition moves it about
+uint8_t transStyle = 0, transDir = 0;
 uint32_t transAt = 0;
 uint8_t lastSlot = 255;
 
@@ -224,12 +227,22 @@ uint32_t tileTestColor(int k, int x, int y) {
 // waits forever on the chip's RMT peripheral with its smallest buffer; with
 // 1024 LEDs and busy Wi-Fi that could stall now and then until the watchdog
 // restarted the panel. This uses a bigger buffer and gives up after 100 ms,
-// so a hiccup costs one frame instead.
+// so a hiccup costs one frame instead. The send runs in the background, so
+// the next frame is drawn while this one goes out.
 rmt_data_t *ledBits = nullptr;
 uint32_t ledErrors = 0;  // sends that failed or timed out (shown in /api/state)
 size_t ledBitsN = 0;
 bool ledRmtReady = false;
 void ledShow() {
+  // Wait for the last frame to finish going out before reusing its buffer
+  // (skip this frame if it seems stuck).
+  for (uint32_t w0 = millis(); ledRmtReady && !rmtTransmitCompleted(LED_PIN);) {
+    if (millis() - w0 > 100) {
+      ledErrors++;
+      return;
+    }
+    delayMicroseconds(50);
+  }
   size_t need = strip.numPixels() * 24;
   if (need > ledBitsN) {
     free(ledBits);
@@ -248,7 +261,7 @@ void ledShow() {
       bool one = px[i] >> k & 1;
       b->level0 = 1, b->duration0 = one ? 8 : 4, b->level1 = 0, b->duration1 = one ? 4 : 8;
     }
-  if (!rmtWrite(LED_PIN, ledBits, need, 100)) ledErrors++;
+  if (!rmtWriteAsync(LED_PIN, ledBits, need)) ledErrors++;
 }
 
 // Sets how many LEDs the strip drives. Going down to one panel blanks the
@@ -1690,24 +1703,108 @@ void fxClouds() {
 #include "clock.h"
 
 // Starts a transition away from whatever is on the LEDs now.
+#define TRANS_STYLES 7
 void startTransition(uint32_t now) {
   memcpy(prevFb, shownFb, sizeof(shownFb));  // includes any transition still in progress
   transAt = now ? now : 1;
-  int style = esp_random() % 5;
-  bool rev = esp_random() % 2;
-  float m = (ON - 1) / 2.0f;
+  uint8_t st = esp_random() % (TRANS_STYLES - 1);
+  transStyle = st >= transStyle ? st + 1 : st;  // never the same one twice running
+  transDir = esp_random() % 4;
   for (int y = 0; y < ON; y++)
-    for (int x = 0; x < ON; x++) {
-      float n;
-      switch (style) {
-        case 0: n = 0; break;                                                   // crossfade
-        case 1: n = (esp_random() & 0xFF) / 255.0f; break;                      // sparkly dissolve
-        case 2: n = (x + y) / (2.0f * m); break;                                // diagonal sweep
-        case 3: n = sqrtf((x - m) * (x - m) + (y - m) * (y - m)) / (m * 1.427f); break;  // ripple from the middle
-        default: n = x / (2.0f * m); break;                                     // side to side
+    for (int x = 0; x < ON; x++) transN[y][x] = esp_random() & 0xFF;
+}
+
+// Mixes the old frame (prevFb) with the new one (in shownFb) at progress tp
+// (0..1), writing the result back into shownFb.
+void applyTransition(float tp) {
+  memcpy(transTmp, shownFb, sizeof(shownFb));
+  const int N = ON;
+  const float m = (N - 1) / 2.0f;
+  float e = tp * tp * (3 - 2 * tp);  // eased
+  auto oldAt = [&](int x, int y) -> uint32_t { return x < 0 || y < 0 || x >= N || y >= N ? 0 : prevFb[y][x]; };
+  auto newAt = [&](int x, int y) -> uint32_t { return x < 0 || y < 0 || x >= N || y >= N ? 0 : transTmp[y][x]; };
+  auto add = [](uint32_t c, uint32_t g, float k) -> uint32_t {  // brightens c by glow g * k
+    int r = (c >> 16 & 0xFF) + (int)((g >> 16 & 0xFF) * k), gg = (c >> 8 & 0xFF) + (int)((g >> 8 & 0xFF) * k), b = (c & 0xFF) + (int)((g & 0xFF) * k);
+    return (uint32_t)min(r, 255) << 16 | (uint32_t)min(gg, 255) << 8 | (uint32_t)min(b, 255);
+  };
+  for (int y = 0; y < N; y++)
+    for (int x = 0; x < N; x++) {
+      uint32_t c;
+      switch (transStyle) {
+        case 0: {  // slide: the new picture pushes the old one off the side
+          float ee = tp < 0.5f ? 4 * tp * tp * tp : 1 - 4 * (1 - tp) * (1 - tp) * (1 - tp);
+          float o = ee * N;
+          int u = transDir & 1 ? y : x, v = transDir & 1 ? x : y;
+          // Old and new side by side on one strip; this pixel looks at it shifted by o.
+          float sp = transDir & 2 ? u + N - o : u + o;
+          int i0 = (int)floorf(sp);
+          float f = sp - i0;
+          auto at = [&](int i) -> uint32_t {
+            if (i < 0 || i >= 2 * N) return 0;
+            bool isOld = (i < N) != (bool)(transDir & 2);
+            int k = i < N ? i : i - N;
+            return isOld ? (transDir & 1 ? oldAt(v, k) : oldAt(k, v)) : (transDir & 1 ? newAt(v, k) : newAt(k, v));
+          };
+          c = lerpColor(at(i0), at(i0 + 1), f);
+          break;
+        }
+        case 1: {  // iris: the new picture opens out from the middle behind a glowing ring
+          float d = sqrtf(sqf(x - m) + sqf(y - m)), r = e * (m * 1.45f + 2.5f) - 1;
+          c = lerpColor(oldAt(x, y), newAt(x, y), clamp01((r - d) / 1.5f + 0.5f));
+          float ring = 1 - fabsf(d - r) / 1.6f;
+          if (ring > 0 && tp < 0.97f) c = add(c, 0xFFD890, ring * ring * 0.8f);
+          break;
+        }
+        case 2: {  // melt: each column of the old picture slides down and away
+          float q = clamp01((tp - transN[0][x] / 255.0f * 0.45f) / 0.55f);
+          float drop = q * q * (N + 2);
+          int sy = (int)floorf(y - drop);
+          float f = (y - drop) - sy;
+          if (sy >= 0) c = lerpColor(oldAt(x, sy), sy + 1 < N ? oldAt(x, sy + 1) : newAt(x, y), f);
+          else if (sy == -1) c = lerpColor(newAt(x, y), oldAt(x, 0), f);
+          else c = newAt(x, y);
+          break;
+        }
+        case 3: {  // blinds: strips flip over one after another to show the new side
+          int bh = N / 8, band = y / bh;
+          float q = clamp01((tp - band * 0.06f) / 0.55f);
+          float cy = band * bh + (bh - 1) / 2.0f, h = fabsf(fcos(q * PI));
+          bool front = q < 0.5f;
+          if (h < 0.05f) { c = 0; break; }
+          float sy = cy + (y - cy) / h;
+          int iy = (int)roundf(sy);
+          if (iy < band * bh || iy >= band * bh + bh) { c = 0; break; }
+          c = front ? oldAt(x, iy) : newAt(x, iy);
+          c = lerpColor(0, c, 0.35f + 0.65f * h);
+          break;
+        }
+        case 4: {  // clock sweep: a bright hand sweeps round, uncovering the new picture
+          float a = atan2f(x - m, -(y - m)) / (2 * PI);
+          if (a < 0) a += 1;
+          if (transDir & 1) a = 1 - a;
+          float sw = e * 1.08f - 0.04f, k = (sw - a) * 24;
+          c = lerpColor(oldAt(x, y), newAt(x, y), clamp01(k + 0.5f));
+          float hand = 1 - fabsf(k) / 1.2f;
+          if (hand > 0 && tp < 0.97f) c = add(c, 0xFFF0D0, hand * 0.6f * clamp01(sqrtf(sqf(x - m) + sqf(y - m)) / 3));
+          break;
+        }
+        case 5: {  // sparkle: pixels swap over one by one, each with a little flash
+          float k = (tp * 1.35f - transN[y][x] / 255.0f * 0.35f) * 9 - 4.5f;
+          c = lerpColor(oldAt(x, y), newAt(x, y), clamp01(k + 0.5f));
+          float fl = 1 - fabsf(k) / 1.2f;
+          if (fl > 0) c = add(c, 0xFFF0D8, fl * fl * 0.35f);
+          break;
+        }
+        default: {  // zoom: the old picture rushes past as the new one settles in
+          float z = 1 + e * e * 2.5f;
+          int sx = (int)roundf(m + (x - m) / z), sy = (int)roundf(m + (y - m) / z);
+          float z2 = 1.6f - 0.6f * e;
+          int nx2 = (int)roundf(m + (x - m) * z2), ny2 = (int)roundf(m + (y - m) * z2);
+          c = lerpColor(oldAt(sx, sy), newAt(nx2, ny2), clamp01(tp * 1.5f - 0.2f));
+          break;
+        }
       }
-      if (rev && style >= 2) n = 1 - n;
-      transN[y][x] = n * 255;
+      shownFb[y][x] = c;
     }
 }
 
@@ -2025,6 +2122,7 @@ void sendState() {
   j += ",\"psu\":" + String(cfg.psuAmps);
   j += ",\"lederr\":" + String(ledErrors) + ",\"heap\":" + String(ESP.getFreeHeap());
   j += ",\"up\":" + String(millis() / 1000) + ",\"reset\":" + String((int)esp_reset_reason());
+  j += ",\"ts\":" + String(transStyle);
   j += ",\"fps\":" + String(fpsNow, 1) + ",\"drawms\":" + String(drawMs, 1) + ",\"canvas\":" + String(W);
   j += ",\"pl\":[";
   for (int i = 0; i < plLen; i++) j += (i ? "," : "") + String(playlist[i]);
@@ -2433,13 +2531,8 @@ void loop() {
   bool grid = cfg.mode == MODE_EFFECT && (cfg.effect == FX_SNAKE || cfg.effect == FX_BRICKS);
   presentCanvas(cfg.mode != MODE_IMAGE && !grid);
   float tp = transAt ? (now - transAt) / (float)TRANS_MS : 1;
-  if (tp < 1) {
-    for (int y = 0; y < ON; y++)
-      for (int x = 0; x < ON; x++) {
-        float f = constrain((tp * 1.6f - transN[y][x] / 255.0f * 0.6f), 0.0f, 1.0f);
-        shownFb[y][x] = lerpColor(prevFb[y][x], shownFb[y][x], f * f * (3 - 2 * f));
-      }
-  } else transAt = 0;
+  if (tp < 1) applyTransition(max(tp, 0.0f));
+  else transAt = 0;
   drawMs = drawMs * 0.9f + (micros() - t0) / 1000.0f * 0.1f;
   pushFrame();
   // Frames per second, smoothed.

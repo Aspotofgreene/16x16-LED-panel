@@ -2320,7 +2320,9 @@ void fxBalloons() {
     for (int x = 0; x < W; x++) {
       float X = cx(x), Y = cx(y);
       float k = clamp01(Y / 11);
-      uint32_t c = k < 0.6f ? lerpColor(0x3E6CB4, 0x9AB0D8, k / 0.6f) : lerpColor(0x9AB0D8, 0xFFC898, (k - 0.6f) / 0.4f);
+      // On one panel the sky is deeper, so the balloons stand out more.
+      uint32_t top = S > 1 ? 0x3E6CB4 : 0x2A56A8, mid = S > 1 ? 0x9AB0D8 : 0x7A98D0;
+      uint32_t c = k < 0.6f ? lerpColor(top, mid, k / 0.6f) : lerpColor(mid, 0xFFC898, (k - 0.6f) / 0.4f);
       float ds = sqrtf(sqf(X - SUNX) + sqf(Y - SUNY));
       if (ds < 1.6f) c = lerpColor(c, 0xFFF2C0, clamp01((1.6f - ds) * S * 1.2f));
       // Soft clouds in two drifting bands.
@@ -2328,7 +2330,7 @@ void fxBalloons() {
         float cy = b ? 6.2f : 2.6f, e = 1 - fabsf(Y - cy) / (b ? 0.9f : 1.3f);
         if (e <= 0) continue;
         float n = vnoise((X + t * (0.12f + b * 0.08f)) * 0.3f + b * 13, Y * 0.7f + b * 4);
-        c = lerpColor(c, b ? 0xFFE0D0 : 0xF4F0F8, clamp01((n - 0.45f) * 3) * clamp01(e * 2) * 0.8f);
+        c = lerpColor(c, b ? 0xFFE0D0 : 0xF4F0F8, clamp01((n - 0.45f) * 3) * clamp01(e * 2) * (S > 1 ? 0.8f : 0.5f));
       }
       // Three layers of hills, hazier further away, with mist in between.
       static const uint32_t HC[3][2] = {{0x5A8AA0, 0x5A8A90}, {0x4A9A48, 0x3A8438}, {0x2E7030, 0x24602A}};
@@ -2347,19 +2349,22 @@ void fxBalloons() {
     }
   softGlow(SUNX, SUNY, 6, 0x503018, 1);
 
-  // The balloons, far ones first.
+  // The balloons, far ones first. One panel shows just the two near ones,
+  // bigger, with three bold stripes and no haze, so they read at 16x16.
   static const float BL[4][4] = {{0.55f, 3.0f, 0, 0}, {0.75f, 6.2f, 9, 1}, {1.0f, 3.6f, 4, 2}, {1.3f, 5.4f, 15, 3}};  // size, height, start, colours
   static const uint32_t PAL[4][2] = {{0xE03030, 0xF8D040}, {0xF07020, 0x7A2A90}, {0x30A060, 0xF08A30}, {0xC02870, 0xF8A0C0}};
   for (auto &bl : BL) {
-    float s = bl[0], R = 2.0f * s * (S > 1 ? 1 : 1.2f);
-    int pi = (int)bl[3];
-    float bx = pmod(bl[2] + t * 0.22f * s, 16 + 6 * R) - 3 * R;
+    if (S == 1 && bl[0] < 0.9f) continue;
+    float s = bl[0], R = S > 1 ? 2.0f * s : 2.3f + 0.6f * s;
+    int pi = S > 1 ? (int)bl[3] : bl[3] == 2 ? 1 : 0;  // orange and purple, red and yellow
+    float bx = S > 1 ? pmod(bl[2] + t * 0.22f * s, 16 + 6 * R) - 3 * R
+                     : pmod(bl[2] * 2.2f + t * 0.22f * s, 16 + 4 * R) - 2 * R;
     // A burst from the burner every so often, lifting the balloon a touch.
     float cyc = pmod(t + pi * 3.7f, 9 + pi), burn = cyc < 1.2f ? smooth01(cyc / 0.2f) * (1 - smooth01((cyc - 0.9f) / 0.3f)) : 0;
-    float by = bl[1] + 0.5f * fsin(t * 0.25f + pi * 1.7f) - 0.35f * smooth01(min(cyc, 3.0f) / 3) * (cyc < 6 ? 1 : 0);
+    float by = (S > 1 ? bl[1] : 3.4f + s * 0.8f) + 0.5f * fsin(t * 0.25f + pi * 1.7f) - 0.35f * smooth01(min(cyc, 3.0f) / 3) * (cyc < 6 ? 1 : 0);
     // Locked to whole pixels, so its stripes and band never flicker as it drifts.
     bx = cx((int)roundf(nx(bx))), by = cx((int)roundf(nx(by)));
-    float haze = (1 - s) * 0.35f;
+    float haze = S > 1 ? (1 - s) * 0.35f : 0;
     for (int y = (int)floorf(nx(by - R - 0.5f)); y <= (int)ceilf(nx(by + 1.35f * R + 0.5f)); y++)
       for (int x = (int)floorf(nx(bx - R - 0.5f)); x <= (int)ceilf(nx(bx + R + 0.5f)); x++) {
         if (x < 0 || y < 0 || x >= W || y >= H) continue;
@@ -2373,11 +2378,11 @@ void fxBalloons() {
         float a = clamp01((w - fabsf(X)) * S + 0.5f);
         if (a <= 0) continue;
         float u = clamp01((X / max(w, 0.01f) + 1) / 2);  // 0 left .. 1 right
-        int gore = (int)floorf((asinf(constrain(X / max(w, 0.01f), -1.0f, 1.0f)) + PI / 2) / (PI / (S > 1 ? 6 : 4)));
+        int gore = (int)floorf((asinf(constrain(X / max(w, 0.01f), -1.0f, 1.0f)) + PI / 2) / (PI / (S > 1 ? 6 : 3)));
         uint32_t c = PAL[pi][gore & 1];
         if (S > 1 && fabsf(Y + 0.15f * R) < 0.18f) c = 0xF8F0E0;  // a band round its middle
-        c = lerpColor(c, 0xFFFFFF, u * 0.25f);                    // lit by the sun on the right
-        c = lerpColor(c, 0x201830, (1 - u) * 0.35f);              // shade on the left
+        c = lerpColor(c, 0xFFFFFF, u * (S > 1 ? 0.25f : 0.15f));    // lit by the sun on the right
+        c = lerpColor(c, 0x201830, (1 - u) * (S > 1 ? 0.35f : 0.2f));  // shade on the left
         if (burn > 0) c = lerpColor(c, 0xFFB050, burn * 0.45f * clamp01(Y / R + 0.6f));  // glowing from within
         c = lerpColor(c, 0xB8C8E0, haze);
         blendPx(x, y, c, a);
@@ -2387,7 +2392,8 @@ void fxBalloons() {
     uint32_t rope = lerpColor(0x4A3828, 0xB8C8E0, haze), wood = lerpColor(0x8A5A30, 0xB8C8E0, haze);
     cap(bx - 0.32f * R, my - 0.1f, bx - 0.22f * R, ky, 0.06f, 0.06f, rope, 0.8f);
     cap(bx + 0.32f * R, my - 0.1f, bx + 0.22f * R, ky, 0.06f, 0.06f, rope, 0.8f);
-    cap(bx - 0.22f * R, ky + 0.2f * s, bx + 0.22f * R, ky + 0.2f * s, 0.28f * s, 0.28f * s, wood);
+    float bw = S > 1 ? 0.28f * s : 0.5f;  // a solid pixel or two on one panel
+    cap(bx - 0.22f * R, ky + 0.2f * s, bx + 0.22f * R, ky + 0.2f * s, bw, bw, wood);
     if (burn > 0) {  // the burner's flame and glow
       cap(bx, my + 0.15f, bx, my - 0.25f * s, 0.2f * s, 0.06f, 0xFFD070, burn);
       softGlow(bx, my, 1.2f + R * 0.8f, 0x603010, burn);
