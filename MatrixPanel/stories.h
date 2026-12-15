@@ -693,7 +693,9 @@ void fxCat() {
 }
 
 // ---- Snowman: rolled, stacked, dressed, waves, then melts in the sun --------
+void fxSnowman32();  // the detailed version for four panels, in calm.h
 void fxSnowman() {
+  if (S > 1) return fxSnowman32();
   const float LEN = 28;
   static float flakes[12][2];
   if (storyStart(LEN))
@@ -726,6 +728,10 @@ void fxSnowman() {
       setPx(4, my, 0x502000), setPx(3, my - 1, 0x502000), setPx(2, my - 2, 0x502000);
       bool wave = t > 9 && t < 14 && (int)(t * 4) % 2;
       setPx(10, my, 0x502000), setPx(11, my - 1, 0x502000), setPx(12, wave ? my - 1 : my - 2, 0x502000);
+      if (t > 9.5f) {  // a red scarf, its end blowing
+        for (int x = 6; x <= 8; x++) setPx(x, hy + 1, x == 7 ? 0xFFFFFF : 0xE01828);
+        setPx(5 + ((int)(tsec * 2) & 1), hy + 2, 0xE01828);
+      }
     } else {  // everything lying in the puddle
       setPx(3, 12, 0x502000), setPx(4, 12, 0x502000), setPx(10, 12, 0x502000), setPx(11, 12, 0x502000);
       setPx(9, 12, 0xFF6000), setPx(6, 12, 0x101010), setPx(12, 12, 0x101010);
