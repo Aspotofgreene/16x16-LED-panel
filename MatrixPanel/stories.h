@@ -704,13 +704,13 @@ void fxSnowman() {
   float sunny = seg(13.5f, 15.5f) * (1 - seg(23.5f, 25.5f));
   skyGradient(lerpColor(0x000818, 0x0838A0, sunny), lerpColor(0x081028, 0x4080D0, sunny), 13);
   if (sunny > 0) disc(13, lerpf(15, 2.5f, sunny), 1.6f, 0xFFD020);
-  rect(0, 13, W - 1, H - 1, 0x606070);
+  rect(0, 13, W - 1, H - 1, lerpColor(0x34446E, 0x90A8D8, sunny));
   // Melting squashes everything down into a puddle.
   float m = 1 - 0.88f * ease(seg(17, 24));
   float roll = ease(seg(0, 3));
   float rb = lerpf(0.8f, 2.6f, roll), rbx = rb * (1 + 0.5f * (1 - m)), rby = max(0.6f, rb * m);
   float bx = lerpf(-3, 7, roll), by = 12.9f - rby;
-  uint32_t snow = lerpColor(0xC0C0D0, 0x8090C0, 1 - m);
+  uint32_t snow = lerpColor(0xF4F8FF, 0xB0C8F0, 1 - m);
   ellipse(bx, by, rbx, rby, snow);
   float midY = by - rby - 1.9f * m + 0.4f;
   float midDrop = ease(seg(3, 4.5f)), headDrop = ease(seg(5, 6.5f));

@@ -2424,13 +2424,12 @@ void fxBalloons() {
 }
 
 // ---- Fish tank (four panels): a planted aquarium -------------------------
-// A school of neon tetras, a goldfish, an angelfish, a blue gourami, two
-// guppies and a clown loach on the sand, each swimming at its own pace and
-// turning around smoothly. Light rays and ripples from above, caustics on
-// the sand, swaying plants, driftwood, a rock and a bubbler. Positions are
-// in canvas pixels (pixel i spans i..i+1).
-// Cartoon fish, one of each kind: length, body height, speed, colours (body,
-// belly, fins), pattern.
+// A clownfish, a yellow tang, a blue tang, a pink fish, a pufferfish and a
+// purple fish take turns crossing, two or three at a time. Light rays and
+// ripples from above, caustics on the sand, swaying plants, driftwood, a rock
+// and a bubbler. Positions are in canvas pixels (pixel i spans i..i+1).
+// Six fish, one of each kind: length, body height, speed, and colours (body,
+// belly, fins).
 static const float TANK_KIND[6][3] = {
   {11, 6.2f, 3.2f},   // clownfish
   {11, 7.6f, 2.8f},   // yellow tang
@@ -2510,45 +2509,64 @@ bool TankFish::inside(float u, float v, float wag, int &part) {
   return false;
 }
 
-// A bold cartoon fish: flat colours, a dark outline, a big eye and a
-// wagging tail.
+// A fish with soft, rounded shading: darker along its back, a pale belly,
+// see-through fins and a small bright eye. Every edge and stripe is
+// anti-aliased in the fish's own coordinates, so its colours stay steady as
+// it glides across between pixels.
 void TankFish::draw(float t) {
   const float *K = TANK_KIND[kind];
   const uint32_t *C = TANK_COL[kind];
   float L = K[0], a = L * 0.36f, b = K[1] * 0.5f, uc = L * 0.08f;
   float dir = face >= 0 ? 1 : -1, cy = y + 0.3f * fsin(ph * 0.5f), wag = 1.4f * fsin(ph);
-  uint32_t line = 0x0C1020;
+  uint32_t back = lerpColor(C[0], 0x000000, 0.45f), finD = lerpColor(C[2], 0x000000, 0.35f);
   int x0 = floorf(x - L * 0.6f - 1), x1 = ceilf(x + L * 0.6f + 1), y0 = floorf(cy - b * 1.4f - 1), y1 = ceilf(cy + b + 2);
-  static const float OFF[4][2] = {{0.8f, 0}, {-0.8f, 0}, {0, 0.8f}, {0, -0.8f}};
+  static const float SS[4][2] = {{-0.25f, -0.25f}, {0.25f, -0.25f}, {-0.25f, 0.25f}, {0.25f, 0.25f}};
+  auto band = [](float d, float hw) { return clamp01(hw - fabsf(d) + 0.5f); };  // coverage of a stripe
   for (int py = max(0, y0); py <= min(H - 1, y1); py++)
     for (int px = max(0, x0); px <= min(W - 1, x1); px++) {
       float u = (px + 0.5f - x) * dir, v = py + 0.5f - cy;
-      int part;
-      if (!inside(u, v, wag, part)) continue;
-      bool edge = false;
-      for (auto &o : OFF) {
-        int p2;
-        if (!inside(u + o[0], v + o[1], wag, p2)) { edge = true; break; }
+      int nb = 0, nf = 0;  // samples on the body, and on a fin or the tail
+      for (auto &o : SS) {
+        int part;
+        if (inside(u + o[0], v + o[1], wag, part)) (part ? nf : nb)++;
       }
+      if (!nb && !nf) continue;
       uint32_t c;
-      if (edge) c = line;
-      else if (part) c = C[2];
-      else {
-        float bn = (u - uc) / a;  // -1 back .. 1 nose
-        c = v > b * 0.25f ? C[1] : C[0];
-        if (kind == 0 && (fabsf(bn - 0.45f) < 0.16f || fabsf(bn + 0.25f) < 0.15f)) c = 0xFFFFFF;  // clownfish stripes
-        if (kind == 2 && v < 0 && fabsf(v + b * 0.3f + bn * 0.8f) < 0.7f && bn < 0.4f) c = 0x0C1A40;  // blue tang's dark swoosh
-        if (kind == 4 && v < b * 0.25f && fwHash((int)(u * 0.8f + 40) * 7 + (int)(v * 0.8f + 40) * 13 + kind) > 0.8f) c = 0x2A6A18;  // spots
-        if (kind == 5 && fabsf(bn - 0.05f) < 0.12f) c = 0xFFFFFF;  // a white band
-        if (v < -b * 0.55f) c = lerpColor(c, 0xFFFFFF, 0.25f);   // light along the top
+      float k = (nb + nf) * 0.25f;
+      if (nb >= nf) {
+        float du = u - uc, bn = du / a, vn = constrain(v / b, -1.0f, 1.0f);
+        float e = sqrtf(sqf(bn) + sqf(vn));
+        c = lerpColor(back, C[0], smooth01((vn + 1) / 0.9f));     // darker along the back
+        c = lerpColor(c, C[1], smooth01((vn - 0.1f) / 0.6f));      // a paler belly
+        if (kind == 0) {  // clownfish: two white bands
+          float w = max(band(du - a * 0.45f, a * 0.15f), band(du + a * 0.25f, a * 0.14f));
+          c = lerpColor(c, 0xFFF8F0, w);
+        }
+        if (kind == 2 && bn < 0.5f)  // blue tang: its dark swoosh
+          c = lerpColor(c, 0x0C1A40, band(v + b * 0.3f + bn * 0.8f, 0.6f) * clamp01(vn < 0.1f ? 1 : 0) * clamp01((0.45f - bn) * a + 0.5f));
+        if (kind == 4 && vn < 0.3f) {  // pufferfish: spots that move with it
+          float gu = du - 2.3f * roundf(du / 2.3f), row = roundf(v / 2.1f), gv = v - 2.1f * row;
+          if ((int)row & 1) gu = du + 1.15f - 2.3f * roundf((du + 1.15f) / 2.3f);
+          c = lerpColor(c, 0x2A5A14, 0.8f * clamp01(0.75f - sqrtf(gu * gu + gv * gv) + 0.5f));
+        }
+        if (kind == 5) c = lerpColor(c, 0xF0E8FF, band(du - a * 0.05f, a * 0.11f));  // purple: a pale band
+        c = lerpColor(c, 0x000000, 0.35f * smooth01((e - 0.65f) / 0.35f));      // rounded toward its edge
+        c = lerpColor(c, 0x000000, 0.3f * band(du - a * 0.42f - 0.25f * v * v / b, 0.3f) * (e < 0.9f));  // gill line
+        float sh = clamp01(1 - sqf((bn - 0.15f) / 0.55f) - sqf((vn + 0.4f) / 0.3f));
+        c = lerpColor(c, 0xFFFFFF, 0.3f * sh);                     // a soft sheen on top
+      } else {
+        // Fins and tail, a little see-through, with faint rays.
+        float r = 0.5f + 0.5f * fsin((v - wag * 0.5f) * 2.6f + u * 0.6f);
+        c = lerpColor(C[2], finD, 0.35f * r);
+        k *= 0.8f;
       }
-      fb[py][px] = c;
+      blendPx(px, py, c, k);
     }
-  // The eye: white with a big black pupil looking ahead.
-  float ex = x + dir * (uc + a * 0.52f), ey = cy - b * 0.22f, er = max(1.1f, b * 0.36f);
-  aaDisc(ex, ey, er, 0xFFFFFF, 1);
-  aaDisc(ex + dir * er * 0.3f, ey + 0.1f, er * 0.55f, 0x000000, 1);
-  if (er > 1.3f) blendPx((int)floorf(ex - dir * 0.2f), (int)floorf(ey - er * 0.45f), 0xFFFFFF, 0.8f);
+  // A small eye: a golden ring, a dark pupil and a glint.
+  float ex = x + dir * (uc + a * 0.58f), ey = cy - b * 0.2f, er = max(0.85f, b * 0.24f);
+  aaDisc(ex, ey, er, 0xE0C878, 0.9f);
+  aaDisc(ex + dir * 0.1f, ey, er * 0.62f, 0x060608, 1);
+  if (er > 1.0f) blendPx((int)floorf(ex - dir * 0.3f), (int)floorf(ey - 0.4f), 0xFFFFFF, 0.6f);
 }
 
 void fxFish32() {
@@ -3331,7 +3349,7 @@ void fxSnowman32() {
     aaDisc(25.5f, sy, 2.8f, 0xFFF0A0, 1);
   }
   // Snowy hills far off, with pine trees.
-  uint32_t far = lerpColor(0x3A4C80, 0xD8E6F8, day), farD = lerpColor(0x2C3A68, 0xA8C0E8, day);
+  uint32_t far = lerpColor(0x26345E, 0xC8DAF2, day), farD = lerpColor(0x1C2850, 0x98B2E0, day);
   for (int x = 0; x < W; x++) {
     float hy = 19.5f + 1.4f * fsin(x * 0.23f + 1) + 0.7f * fsin(x * 0.61f);
     for (int y = (int)hy; y < H; y++) blendPx(x, y, lerpColor(far, farD, clamp01((y - hy) / 6)), clamp01(y + 1 - hy));
@@ -3353,7 +3371,7 @@ void fxSnowman32() {
     }
   }
   // The snowy ground, lit by the moon or the sun, with glints by day.
-  uint32_t snowLit = lerpColor(0x8C9CCC, 0xFFFFFF, day), snowSh = lerpColor(0x4A5A8C, 0xB4C8EC, day);
+  uint32_t snowLit = lerpColor(0x4A5E96, 0xC4D8F4, day), snowSh = lerpColor(0x2A3A6A, 0x8EAAD8, day);
   for (int x = 0; x < W; x++) {
     float gy = GROUND - 1.2f + 0.6f * fsin(x * 0.3f);
     for (int y = (int)gy; y < H; y++) {
@@ -3375,15 +3393,24 @@ void fxSnowman32() {
         if (d < 1) blendPx(x, y, lerpColor(0x6AA8E8, 0xC8E8FF, clamp01(0.5f - (y + 0.5f - GROUND) / ph)), clamp01((1 - d) * pw) * melt);
       }
   }
-  // A ball of snow, shaded as if lit from the upper right.
-  uint32_t lit = lerpColor(0xD0DAF4, 0xFFFFFF, day), shade = lerpColor(0x5A6A9C, 0x9CB0DC, day);
+  // His shadow on the snow, so he stands out from the ground.
+  if (bx > -2) {
+    float sw = rb * 1.5f * (1 + 0.5f * melt);
+    for (int y = (int)GROUND - 1; y <= (int)GROUND + 2; y++)
+      for (int x = (int)(bx - sw - 1); x <= (int)(bx + sw + 1); x++) {
+        float d = sqrtf(sqf((x + 0.5f - bx - 1) / sw) + sqf((y + 0.5f - GROUND - 0.5f) / 1.3f));
+        if (d < 1) blendPx(x, y, snowSh, clamp01((1 - d) * 3) * 0.8f);
+      }
+  }
+  // A ball of snow: solid bright white, shaded only round its edge.
+  uint32_t lit = lerpColor(0xE8EEFF, 0xFFFFFF, day), shade = lerpColor(0x7A8EC8, 0xA0B8E4, day);
   auto ball = [&](float x, float y, float r) {
     float rx = r * (1 + 0.7f * (1 - m)), ry = r * m;
     for (int py = (int)(y - ry - 1); py <= (int)(y + ry + 1); py++)
       for (int px = (int)(x - rx - 1); px <= (int)(x + rx + 1); px++) {
         float dx = (px + 0.5f - x) / rx, dy = (py + 0.5f - y) / ry, d = sqrtf(dx * dx + dy * dy);
         if (d >= 1.05f) continue;
-        float l = clamp01(0.55f + 0.5f * (dx * 0.6f - dy * 0.8f) - 0.35f * d * d);
+        float l = clamp01(1.25f - 1.7f * max(0.0f, d - 0.55f) + 0.25f * (dx * 0.6f - dy * 0.8f));
         blendPx(px, py, lerpColor(shade, lit, l), clamp01((1 - d) * min(rx, ry) + 0.5f));
       }
   };
@@ -3401,7 +3428,7 @@ void fxSnowman32() {
   if (midDrop > 0) ball(GX, my, rm);
   if (headDrop > 0) ball(GX, hy, rh);
   bool upright = melt < 0.6f;
-  uint32_t coal = 0x101014, stick = lerpColor(0x3A2414, 0x6A4424, day), carrot = 0xFF7414;
+  uint32_t coal = 0x0A0A0E, stick = 0x8A5228, carrot = 0xFF6A08;
   // Stick arms (the right one waves), drooping as he melts.
   if (t > 8) {
     float wave = t > 11 && t < 14.5f ? 0.5f * fsin((t - 11) * 7) : 0, droop = melt * 1.0f;
@@ -3409,43 +3436,44 @@ void fxSnowman32() {
       float a = 0.6f - droop + (s > 0 ? wave : 0);  // angle above level
       float sx = GX + s * rm * 0.85f * (1 + 0.7f * (1 - m)), sy = my - ryM * 0.15f;
       float ex = sx + s * 5 * fcos(a), ey = sy - 5 * fsin(a);
-      aaLine(sx, sy, ex, ey, 0.45f, 0.3f, stick);
-      aaLine(lerpf(sx, ex, 0.75f), lerpf(sy, ey, 0.75f), ex + s * 0.6f, ey - 1.6f, 0.25f, 0.2f, stick);  // twig fingers
-      aaLine(ex, ey, ex + s * 1.4f, ey - 0.6f, 0.25f, 0.2f, stick);
+      aaLine(sx, sy, ex, ey, 0.6f, 0.45f, stick);
+      aaLine(lerpf(sx, ex, 0.75f), lerpf(sy, ey, 0.75f), ex + s * 0.6f, ey - 1.6f, 0.35f, 0.3f, stick);  // twig fingers
+      aaLine(ex, ey, ex + s * 1.4f, ey - 0.6f, 0.35f, 0.3f, stick);
     }
   }
   // Buttons and face pop on one at a time.
   if (midDrop >= 1)
     for (int k = 0; k < 3; k++)
-      if (t > 6.4f + k * 0.2f) aaDisc(GX, my - ryM * 0.45f + k * ryM * 0.45f, 0.55f, coal, 1);
+      if (t > 6.4f + k * 0.2f) aaDisc(GX, my - ryM * 0.45f + k * ryM * 0.45f, 0.7f, coal, 1);
   if (headDrop >= 1) {
-    if (t > 7.0f) aaDisc(GX - 1.1f, hy - ryH * 0.3f, 0.6f, coal, 1), aaDisc(GX + 1.1f, hy - ryH * 0.3f, 0.6f, coal, 1);
-    if (t > 7.4f) aaLine(GX + 0.2f, hy + 0.1f * ryH, GX + (upright ? 3.6f : 2.4f), hy + 0.35f * ryH + (upright ? 0 : 1.2f), 0.7f, 0.15f, carrot);
+    if (t > 7.0f) aaDisc(GX - 1.1f, hy - ryH * 0.3f, 0.7f, coal, 1), aaDisc(GX + 1.1f, hy - ryH * 0.3f, 0.7f, coal, 1);
+    if (t > 7.4f) aaLine(GX + 0.2f, hy + 0.1f * ryH, GX + (upright ? 3.6f : 2.4f), hy + 0.35f * ryH + (upright ? 0 : 1.2f), 0.8f, 0.2f, carrot);
     if (t > 7.8f && upright)
       for (int k = 0; k < 5; k++) {
         float u = (k - 2) / 2.0f;
-        blendPx((int)floorf(GX + u * 1.6f), (int)floorf(hy + ryH * 0.45f + 0.5f * (1 - u * u)), coal, 0.9f);
+        setPx((int)floorf(GX + u * 1.6f), (int)floorf(hy + ryH * 0.45f + 0.5f * (1 - u * u)), coal);
       }
   }
   // A red scarf with white stripes, its end blowing in the breeze.
   if (t > 9) {
     float k = ease(seg(9, 9.8f)), ny = hy + ryH * 0.85f, hw = rh * 1.05f * (1 + 0.7f * (1 - m));
-    uint32_t red = lerpColor(0x9A1020, 0xE02030, 0.4f + 0.6f * day);
-    aaLine(GX - hw * k, ny, GX + hw * k, ny, 0.9f, 0.9f, red);
+    uint32_t red = 0xE8141E;
+    aaLine(GX - hw * k, ny, GX + hw * k, ny, 1.1f, 1.1f, red);
     float sw = 0.8f * fsin(tt * 2.2f);
     float ex = GX - 1.8f + sw - melt * 2, ey = ny + 4.2f * k * (upright ? 1 : 0.3f);
-    aaLine(GX - 1.6f, ny, ex, ey, 0.8f, 0.7f, red);
+    aaLine(GX - 1.6f, ny, ex, ey, 0.95f, 0.85f, red);
     for (int s = 1; s <= 2; s++) aaLine(lerpf(GX - 1.6f, ex, s / 3.0f) - 0.7f, lerpf(ny, ey, s / 3.0f), lerpf(GX - 1.6f, ex, s / 3.0f) + 0.7f, lerpf(ny, ey, s / 3.0f), 0.3f, 0.3f, 0xF0F0F0);
   }
   // The top hat drops on last; when he's melted it lies tipped on the puddle.
   if (t > 10) {
     float hb = upright ? lerpf(-4, hy - ryH * 0.85f, ease(seg(10, 10.9f))) : GROUND - 0.4f;
     float hx = upright ? GX + 0.3f : GX + 6.5f, tilt = upright ? 0.15f : -0.1f;
-    uint32_t hat = 0x18141C, band = 0xC02040;
+    uint32_t hat = 0x2A2836, band = 0xE8141E;
     aaLine(hx - 3, hb + tilt * 1.5f, hx + 3, hb - tilt * 1.5f, 0.6f, 0.6f, hat);
     for (int k = 0; k < 9; k++) {
       float f = k / 8.0f, cxh = hx + tilt * 4.5f * f, cyh = hb - 0.4f - f * 4.2f;
       aaLine(cxh - 1.9f, cyh + tilt * 0.9f, cxh + 1.9f, cyh - tilt * 0.9f, 0.5f, 0.5f, k < 2 ? band : hat);
+      if (k >= 2) blendPx((int)floorf(cxh + 1.6f), (int)floorf(cyh), 0x6A6684, 0.9f);  // a sheen down one side
     }
   }
   // A robin flies in and sits on the hat for a while.
