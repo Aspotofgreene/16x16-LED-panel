@@ -1823,7 +1823,7 @@ bool fxHiRes(uint8_t e) {
     case FX_AURORA: case FX_LAVA: case FX_OCEAN: case FX_SUNSET: case FX_STARS: case FX_FIREWORKS:
     case FX_RAIN: case FX_BOUNCE: case FX_SPIRAL: case FX_RIPPLES: case FX_CLOUDS: case FX_BALLOONS:
     case FX_FIREFLIES: case FX_KOI: case FX_LEAVES: case FX_CANDLE: case FX_CAMPFIRE: case FX_RAINYWIN:
-    case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
+    case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_SHOWER: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
     case FX_BEACH: case FX_HOURGLASS: case FX_BREATHEGUIDE:
     case FX_HALLOWEEN: case FX_SNOW: case FX_HEARTS: case FX_NEWYEAR: case FX_BIRTHDAY: case FX_ANNIVERSARY:
     case FX_DREAM: case FX_VOLCANO: case FX_ROCKET: case FX_FISH: case FX_GARDEN: case FX_DAY: case FX_DRIVE: case FX_SNOWMAN:
@@ -1890,7 +1890,7 @@ void drawEffect() {
     case FX_RAINYWIN: fxRainyWindow(); break;
     case FX_MOONRISE: fxMoonrise(); break;
     case FX_JELLY: fxJellyfish(); break;
-    case FX_INK: fxInk(); break;
+    case FX_INK: fxLighthouse(); break;  // Lighthouse took the Ink in Water slot
     case FX_TIDEPOOL: fxTidePool(); break;
     case FX_KALEIDO: fxKaleido(); break;
     case FX_GALAXY: fxGalaxy(); break;

@@ -802,67 +802,9 @@ void fxUfo() {
   storyFade(LEN);
 }
 
-// ---- Rainbow: a walk in the rain, an umbrella, then the sun and a rainbow --
-const char *const PERSON[] = {".H.", "SSS", ".S.", "L.L"};
-const char *const PERSON_STEP[] = {".H.", "SSS", ".S.", ".L."};
-
-void fxShower() {
-  const float LEN = 23;
-  static float drops[14][2];
-  if (storyStart(LEN))
-    for (auto &d : drops) d[0] = rnd(0, W - 0.01f), d[1] = rnd(-H, 0);
-  float t = storyT;
-  float clear = seg(12, 15);
-  skyGradient(lerpColor(0x101420, 0x0838A0, clear), lerpColor(0x202838, 0x4080D0, clear), 14);
-  if (clear > 0) disc(1.5f, lerpf(-3, 2, clear), 1.6f, 0xFFD020);
-  // Rainbow sweeps in from the left.
-  float reveal = ease(seg(13, 16));
-  static const uint32_t BANDS[] = {0xC00000, 0xC05000, 0xA0A000, 0x00A000, 0x0040C0, 0x6000A0};
-  if (reveal > 0)
-    for (int y = 0; y < 14; y++)
-      for (int x = 0; x < W; x++) {
-        float dx = x - 7.5f, dy = y - 16, d = sqrtf(dx * dx + dy * dy);
-        int band = (int)(13.5f - d);
-        if (band >= 0 && band < 6 && atan2f(-dy, dx) >= PI * (1 - reveal)) setPx(x, y, BANDS[band]);
-      }
-  // Clouds darken for the rain, then drift away.
-  float drift = 18 * ease(seg(12, 15));
-  uint32_t cloud = lerpColor(0x606878, 0x303440, seg(2, 4));
-  ellipse(4 + drift, 1, 4, 1.6f, cloud);
-  ellipse(11 + drift, 1.5f, 4.5f, 1.8f, cloud);
-  rect(0, 14, W - 1, H - 1, 0x186018);
-  // Puddles fill up in the rain.
-  float puddle = seg(4, 9) * (1 - seg(16, 20));
-  if (puddle > 0)
-    for (int x : {3, 4, 11, 12, 13}) setPx(x, 14, lerpColor(0x186018, 0x3060C0, puddle));
-  // Our walker.
-  float px = lerpf(-3, 6, seg(0, 5));
-  bool walking = t < 5;
-  float jump = t > 16.5f ? fabsf(fsin((t - 16.5f) * 5)) * 2 : 0;
-  int py = roundf(10 - jump);
-  static const Ink WALKER[] = {{'H', 0xF0B080}, {'S', 0x2060E0}, {'L', 0x403020}, {0, 0}};
-  drawArt(walking && (int)(t * 5) % 2 ? PERSON_STEP : PERSON, 4, px, py, WALKER);
-  if (t > 16.5f) setPx(px, py, 0x2060E0), setPx(px + 2, py, 0x2060E0);  // arms up!
-  // Umbrella opens when the rain starts and closes when it stops.
-  float umb = seg(3.6f, 4.2f) * (1 - seg(15, 15.5f));
-  int ux = roundf(px) + 1;
-  if (umb > 0) {
-    int w = roundf(umb * 2);
-    for (int x = ux - w; x <= ux + w; x++) setPx(x, py - 2, 0xE01010);
-    for (int x = ux - w + 1; x <= ux + w - 1; x++) setPx(x, py - 3, 0xE01010);
-    setPx(ux, py - 1, 0x606060);
-  }
-  // Rain, which runs off the umbrella.
-  if (t > 3 && t < 12.5f)
-    for (auto &d : drops) {
-      d[1] += 12 * sdt();
-      int dx = d[0], dy = d[1];
-      bool hitsUmbrella = umb > 0.5f && abs(dx - ux) <= 2 && dy >= py - 3;
-      if (dy >= 14 || hitsUmbrella) d[0] = rnd(0, W - 0.01f), d[1] = rnd(-4, 0);
-      else if (dy >= 2) setPx(dx, dy, 0x4070D0);
-    }
-  storyFade(LEN);
-}
+// ---- Rainbow Falls (drawn in calm.h, kept on its old number).
+void fxRainbowFalls();
+void fxShower() { fxRainbowFalls(); }
 
 // ---- Volcano: smoke, an eruption, lava cools, and the island turns green ---
 // The volcano at full 32x32 detail: a centred, shaded cone that rumbles,

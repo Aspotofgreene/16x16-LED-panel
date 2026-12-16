@@ -747,96 +747,6 @@ void fxJellyfish() {
 // Slow patterns
 // ============================================================================
 
-// ---- Ink in Water: drops of ink fall into a glass of clear water. Each
-// splashes in, sinks as a mushroom-shaped cap trailing a stem, then breaks
-// into smaller curling plumes that drift down and slowly fade away. -------
-struct InkPlume { float x, age, drift; uint8_t c; };
-void fxInk() {
-  float t = tsec, dt = min(0.08f, sdt());
-  const float SURF = 1.6f;
-  static const uint32_t INK[] = {0x1A2AB0, 0xD0105A, 0x0A7A5A, 0xE04808, 0x6A18A8, 0xB01020};
-  static InkPlume pl[4];
-  static int nextC;
-  static float nextDrop;
-  if (fxFresh) {
-    for (auto &p : pl) p.age = 99;
-    nextC = esp_random() % 6, nextDrop = 0;
-  }
-  nextDrop -= dt;
-  if (nextDrop <= 0) {  // a new drop over a fresh part of the glass
-    InkPlume *o = &pl[0];
-    for (auto &p : pl) if (p.age > o->age) o = &p;
-    static float lastX = 8;
-    float nxp = rnd(4, 12);
-    if (fabsf(nxp - lastX) < 3) nxp = lastX < 8 ? rnd(9, 12) : rnd(4, 7);  // away from the last one
-    lastX = nxp;
-    *o = {nxp, -0.9f, rnd(-0.2f, 0.2f), (uint8_t)(nextC++ % 6)};
-    nextDrop = rnd(6.5f, 8.5f);
-  }
-  for (auto &p : pl) p.age += dt;
-  // A soft blob of ink: full in the middle, gone at 2 s from it.
-  auto blob = [](float dx, float dy, float s) {
-    float q = 1 - (dx * dx + dy * dy) / (4 * s * s);
-    return q > 0 ? q * q : 0.0f;
-  };
-  // A rolled-up curl of ink: a soft ring with a fainter middle.
-  auto curl = [&](float dx, float dy, float s) {
-    float d = sqrtf(dx * dx + dy * dy), q = 1 - sqf((d - 0.85f * s) / (0.75f * s));
-    return (q > 0 ? q * q : 0.0f) + 0.3f * blob(dx, dy, s * 0.8f);
-  };
-  // A soft stroke of ink from a to b.
-  auto stroke = [&](float X, float Y, float ax, float ay, float bx, float by, float s) {
-    float vx = bx - ax, vy = by - ay, h = clamp01(((X - ax) * vx + (Y - ay) * vy) / (vx * vx + vy * vy + 1e-4f));
-    return blob(X - ax - vx * h, Y - ay - vy * h, s);
-  };
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) {
-      float X = cx(x), Y = cx(y);
-      // Clear water, lit from above, with air at the top.
-      uint32_t c = Y < SURF ? lerpColor(0xE8F4F8, 0xC8E4EC, Y / SURF) : lerpColor(0xA8DCE4, 0x5AA0B4, (Y - SURF) / 14.5f);
-      if (Y >= SURF && Y < SURF + 0.6f) c = lerpColor(c, 0xF4FFFF, 0.6f);  // the surface catching the light
-      for (auto &p : pl) {
-        float a = p.age;
-        if (a > 21 || a < 0) continue;
-        float xc = p.x + p.drift * a + 0.35f * fsin(a * 0.4f + p.x);
-        float yc = SURF + 0.6f + 8.0f * (1 - expf(-a / 4.2f));        // sinks, slowing down
-        float r = 0.5f + 2.3f * (1 - expf(-a / 3.0f));                 // the cap widens
-        float sp = 0.55f + 0.09f * a;                                    // and everything spreads
-        if (fabsf(X - xc) > r + 4 * sp + 3 || Y > yc + 3 + (a > 5 ? (a - 5) * 0.8f : 0) + 4 * sp) continue;
-        float d = 0;
-        // The cap: two rolled-up lobes and the dome joining them.
-        d += curl(X - xc + r, Y - yc, sp) + curl(X - xc - r, Y - yc, sp);
-        d += 0.55f * stroke(X, Y, xc - r, yc - sp * 0.5f, xc + r, yc - sp * 0.5f, sp * 0.6f);
-        // The stem, thinning, back up to where it fell in.
-        d += 0.3f * stroke(X, Y, p.x, SURF + 0.3f, xc, yc - sp, 0.25f + 0.03f * a) * clamp01(1.3f - a / 8);
-        // Later the lobes spill into smaller plumes that curl down.
-        if (a > 4.5f) {
-          float k = a - 4.5f, f = clamp01(k / 2);
-          for (int i = 0; i < 4; i++) {
-            float side = i < 2 ? -1 : 1, o = (i & 1) ? 1.25f : 0.55f;
-            float qx = xc + side * r * o * (1 + k * 0.08f) + side * 0.35f * fsin(k * 0.5f + i), qy = yc + k * (0.45f + 0.12f * i) * (1 - k / 40);
-            float qs = sp * 0.6f;
-            d += f * (0.8f * curl(X - qx, Y - qy, qs) + 0.4f * stroke(X, Y, xc + side * r * (0.7f + o * 0.3f), yc, qx, qy - qs * 0.5f, qs * 0.45f));
-          }
-        }
-        float fade = clamp01((21 - a) / 8) * min(1.0f, 1.2f / sp);  // thinning as it spreads
-        float k = 1 - expf(-d * 1.3f * fade);
-        c = lerpColor(c, INK[p.c], k * 0.85f);
-      }
-      // The falling drop and its splash.
-      for (auto &p : pl) {
-        if (p.age < 0) {
-          float dy = SURF + p.age * 3.2f;  // falls in from above the top
-          c = lerpColor(c, INK[p.c], blob(X - p.x, Y - dy, 0.35f) * 1.0f);
-        } else if (p.age < 0.8f && fabsf(Y - SURF - 0.3f) < 0.7f) {
-          float w = p.age * 6, e = 1 - fabsf(fabsf(X - p.x) - w) / 0.8f;
-          if (e > 0) c = lerpColor(c, 0xFFFFFF, e * (1 - p.age / 0.8f) * 0.8f);
-        }
-      }
-      fb[y][x] = c;
-    }
-  gammaAll();
-}
 
 // ---- Tide Pool: sunlight rippling over a rock pool full of little life ---
 void fxTidePool() {
@@ -3510,4 +3420,202 @@ void fxSnowman32() {
     }
   }
   storyFade(LEN);
+}
+
+// ============================================================================
+// Rainbow Falls and Lighthouse. Both are laid out on a 32x32 grid and scaled
+// to the canvas, so they draw on one panel or four. aaLine and glow32 already
+// take 32-grid positions; discs are scaled here.
+// ============================================================================
+
+// ---- Rainbow Falls: a waterfall pours between mossy cliffs into a pool. The
+// clouds drift off the sun, and a bright rainbow (with a faint second one)
+// grows in the spray and shimmers as the mist billows; swallows dart past.
+// Later a cloud covers the sun and the rainbow fades, ready to start again.
+void fxRainbowFalls() {
+  const float LEN = 32;
+  storyStart(LEN);
+  float t = storyT, tt = tsec, q = W / 32.0f, iq = 32.0f / W;
+  float sun = ease(seg(2, 6.5f)) * (1 - ease(seg(24, 29)));
+  // Rainbow, outside to inside.
+  static const uint32_t RB[7] = {0xFF1010, 0xFF7000, 0xFFE000, 0x18D030, 0x1070FF, 0x4A20E0, 0x9A20E0};
+  auto bow = [&](float f) {  // f: 0 red edge .. 1 violet edge
+    float p = clamp01(f) * 6;
+    int i = min(5, (int)p);
+    return lerpColor(RB[i], RB[i + 1], p - i);
+  };
+  uint32_t skyT = lerpColor(0x4A6A9C, 0x2A7AE8, sun), skyL = lerpColor(0x9AA8BC, 0xB8E0F8, sun);
+  const float LIP = 10, POOL = 25.5f, FL = 12.6f, FR = 19.4f;
+  for (int py = 0; py < H; py++)
+    for (int px = 0; px < W; px++) {
+      float X = (px + 0.5f) * iq, Y = (py + 0.5f) * iq;
+      uint32_t c = lerpColor(skyT, skyL, clamp01(Y / 14));
+      // Far green hills behind the falls.
+      float hill = 11 + 1.2f * fsin(X * 0.35f + 1) + 0.6f * fsin(X * 0.9f);
+      if (Y > hill) c = lerpColor(c, lerpColor(0x3A7A6A, 0x4A9A6A, sun), clamp01((Y - hill) * q + 0.5f));
+      // The cliffs on either side, mossy on top, with ledges.
+      float d = min(X, 32 - X), topC = 6.5f + 0.2f * d + 0.8f * fsin(X * 0.7f);
+      float wall = X < 16 ? FL - 0.4f * fsin(Y * 0.6f) : 32 - FR - 0.4f * fsin(Y * 0.6f + 2);
+      bool cliff = d < wall + (Y > POOL ? 0 : 0.0f) && Y > topC && Y < POOL + 1.5f;
+      if (cliff) {
+        float n = vnoise(X * 0.5f, Y * 0.5f), ledge = fabsf(pmod(Y + 0.6f * fsin(X * 0.5f), 4.2f) - 0.4f) < 0.45f;
+        uint32_t r = lerpColor(0x6A6058, 0x3A3632, clamp01(n * 0.8f + (wall - d) * 0.06f));
+        if (ledge) r = lerpColor(r, 0x2A2622, 0.55f);
+        if (Y < topC + 1.6f) r = lerpColor(0x3E8A2A, 0x5AB034, sun * 0.6f);  // grass on top
+        else if (vnoise(X * 0.8f + 9, Y * 0.8f) > 0.62f) r = lerpColor(r, 0x3A7A2A, 0.7f);  // moss
+        r = lerpColor(r, 0xFFF0D0, 0.12f * sun * clamp01((wall - d) * 0.3f));  // sunlit toward the falls
+        c = lerpColor(c, r, clamp01((wall - d) * q * 2 + 0.5f) * clamp01((Y - topC) * q + 0.5f));
+      }
+      // The river at the top and the falling water, streaked and moving.
+      if (X > FL - 0.6f && X < FR + 0.6f && Y > LIP - 1.4f && Y < POOL + 0.5f) {
+        float s = vnoise(X * 1.3f, Y * 0.16f - tt * 2.4f), s2 = vnoise(X * 2.6f + 7, Y * 0.3f - tt * 3.4f);
+        float k = Y < LIP ? 0.25f + 0.3f * s : 0.35f + 0.5f * s * s + 0.25f * s2;
+        uint32_t w = lerpColor(0x2A78B4, 0xF4FCFF, clamp01(k));
+        if (fabsf(Y - LIP) < 0.6f) w = lerpColor(w, 0xFFFFFF, 0.5f);  // the lip
+        float edge = min(X - (FL - 0.6f), FR + 0.6f - X);
+        c = lerpColor(c, w, clamp01(edge * q * 1.5f + 0.3f));
+      }
+      // The pool, with foam where the water lands and ripples spreading.
+      if (Y > POOL) {
+        float dd = fabsf(X - 16) / 9 + (Y - POOL) / 6;
+        float rip = 0.5f + 0.5f * fsin(sqrtf(sqf((X - 16) * 0.6f) + sqf((Y - POOL) * 1.6f)) * 2.2f - tt * 3);
+        uint32_t w = lerpColor(0x2A86C0, 0x165A90, clamp01((Y - POOL) / 6));
+        w = lerpColor(w, 0x9AD8F0, rip * 0.25f * clamp01(1 - dd));
+        w = lerpColor(w, 0xF0FAFF, clamp01(1.2f - dd * 2.2f) * (0.6f + 0.4f * vnoise(X * 0.9f, tt * 2)));
+        c = w;
+        if (sun > 0.5f && fwHash(px * 31 + py * 17 + (int)(tt * 5) * 7) > 0.985f) c = lerpColor(c, 0xFFFFFF, 0.45f * sun);  // glints
+      }
+      // Grass and rocks along the front bank.
+      float bank = 30.2f + 0.8f * fsin(X * 0.5f) + 0.6f * fsin(X * 1.3f + 1);
+      if (Y > bank) c = lerpColor(c, lerpColor(0x2A6A22, 0x3E9A2C, sun), clamp01((Y - bank) * q + 0.5f));
+      // The rainbow in the spray, with a faint second bow outside it.
+      if (sun > 0) {
+        float r = sqrtf(sqf(X - 16) + sqf(Y - 30)), mist = vnoise(X * 0.3f + tt * 0.25f, Y * 0.3f - tt * 0.4f);
+        float low = 0.55f + 0.45f * clamp01((Y - 4) / 16);
+        float f = (16 - r) / 6.5f;
+        if (f > 0 && f < 1)
+          c = lerpColor(c, bow(f), sun * 0.8f * low * (0.75f + 0.25f * mist) * clamp01(min(f, 1 - f) * 6.5f * q + 0.3f));
+        float g = (r - 18) / 3.5f;
+        if (W > 16 && g > 0 && g < 1)
+          c = lerpColor(c, bow(g), sun * 0.28f * low * clamp01(min(g, 1 - g) * 3.5f + 0.2f));
+      }
+      // Spray billowing up where the falls land.
+      float md = sqrtf(sqf((X - 16) / 9) + sqf((Y - 25) / 6));
+      if (md < 1) {
+        float n = vnoise(X * 0.35f + tt * 0.3f, Y * 0.35f - tt * 0.6f);
+        c = lerpColor(c, 0xF0F8FF, (1 - md) * (0.25f + 0.35f * n));
+      }
+      fb[py][px] = c;
+    }
+  // Clouds: one drifts off the sun at the start, another drifts over at the end.
+  auto cloud = [&](float x, float y, float a) {
+    static const float P[5][3] = {{-3.2f, 0.6f, 2.2f}, {-1.2f, -0.6f, 2.8f}, {1.4f, -0.9f, 3.0f}, {3.6f, 0.3f, 2.3f}, {0.6f, 0.9f, 2.4f}};
+    for (auto &p : P) aaDisc((x + p[0]) * q, (y + p[1] + 0.6f) * q, p[2] * q, 0xA8B0C0, a);
+    for (auto &p : P) aaDisc((x + p[0]) * q, (y + p[1] - 0.2f) * q, (p[2] - 0.5f) * q, 0xF4F6FA, a);
+  };
+  cloud(lerpf(6, -9, ease(seg(1, 7))), 3.5f, 1);
+  cloud(lerpf(41, 8, ease(seg(22, 29))), 3, 1);
+  cloud(pmod(tt * 0.6f, 52) - 10, 6.5f, 0.6f);
+  // Swallows darting past.
+  for (int i = 0; i < 2; i++) {
+    float bx = pmod(tt * (5 + i * 1.5f) + i * 23, 46) - 7, by = 5.5f + i * 3 + 1.8f * fsin(tt * 0.9f + i * 2);
+    flyBird(bx, by, 0.9f, tt * 14 + i * 2, 0x1A1E2A);
+  }
+  gammaAll();
+}
+
+// ---- Lighthouse: a red-and-white lighthouse on a rocky point at night. Its
+// beam sweeps round, flashing bright each time it faces you; waves break on
+// the rocks, the moon glitters on the sea, stars twinkle and a little boat
+// with a light passes along the horizon.
+void fxLighthouse() {
+  storyStart(40);  // it just carries on; the clock only tells autoplay when it may move on
+  float tt = tsec, q = W / 32.0f, iq = 32.0f / W;
+  const float SEA = 19.5f, LX = 25.5f, LY = 4.6f, BASE = 15.2f;
+  float phi = tt * 0.85f, beamX = fcos(phi), flash = powf(max(0.0f, fsin(phi)), 10);
+  auto rockTop = [](float X) { return 21.8f - 6.6f * smooth01((X - 16.5f) / 8) + 0.5f * fsin(X * 1.7f) + 0.3f * fsin(X * 3.1f); };
+  for (int py = 0; py < H; py++)
+    for (int px = 0; px < W; px++) {
+      float X = (px + 0.5f) * iq, Y = (py + 0.5f) * iq;
+      uint32_t c;
+      if (Y < SEA) {
+        c = lerpColor(0x030820, 0x1E3858, clamp01(Y / SEA));
+        float cl = vnoise(X * 0.12f + tt * 0.05f, Y * 0.5f);  // faint moonlit clouds
+        c = lerpColor(c, 0x3A4A6A, clamp01((cl - 0.55f) * 2) * 0.5f * clamp01((SEA - Y) / 6));
+        float sh = fwHash(px * 73 + py * 151 + 960);  // stars, twinkling
+        if (sh > 0.965f && Y < SEA - 3) c = lerpColor(c, 0xF0F4FF, (0.25f + 0.5f * (0.5f + 0.5f * fsin(tt * (1 + sh * 3) + px * 2.1f + py))) * clamp01((SEA - 3 - Y) / 4));
+      } else {
+        float d = (Y - SEA) / (32 - SEA);
+        c = lerpColor(0x12345A, 0x050F22, clamp01(d));
+        float n = vnoise(X * 0.35f + tt * 0.25f, Y * 1.4f - tt * 0.3f);
+        c = lerpColor(c, 0x24507A, clamp01(n - 0.45f) * 0.9f);
+        // The moon's path of light, glittering.
+        float wid = 0.8f + (Y - SEA) * 0.3f;
+        if (fabsf(X - 7) < wid) {
+          float g = vnoise(X * 2.4f, Y * 3.0f - tt * 1.5f);
+          c = lerpColor(c, 0xD8E4F4, clamp01((g - 0.45f) * 2.2f) * (1 - fabsf(X - 7) / wid) * 0.75f);
+        }
+        // The beam's glow on the water as it sweeps past.
+        float bw = clamp01(1 - fabsf((X - LX) / 30 - beamX * 0.8f) * 2.5f);
+        c = lerpColor(c, 0x6A6A50, bw * bw * 0.35f * fabsf(beamX) * clamp01(1 - (Y - SEA) / 8));
+      }
+      // The rocky point.
+      float rt = rockTop(X);
+      if (X > 14 && Y > rt) {
+        float n = vnoise(X * 0.7f, Y * 0.7f);
+        uint32_t r = lerpColor(0x4A4C5A, 0x22242E, clamp01(n * 0.9f + (Y - rt) * 0.05f));
+        if (Y < rt + 1.2f && X > 19) r = lerpColor(0x1E3A26, 0x2E5232, n);  // grass on top
+        else if (Y < rt + 0.9f) r = lerpColor(r, 0x7A8498, 0.6f);         // moonlit edge
+        c = lerpColor(c, r, clamp01((Y - rt) * q + 0.5f));
+      }
+      // The tower: tapered, striped red and white, rounded by shading.
+      if (Y > LY + 1.6f && Y < BASE + 1) {
+        float f = (Y - (LY + 1.6f)) / (BASE + 1 - LY - 1.6f), hw = lerpf(1.6f, 2.7f, f) * (W > 16 ? 1 : 1.4f), u = (X - LX) / hw;
+        if (fabsf(u) < 1.2f) {
+          bool red = (int)floorf((Y - LY - 1.6f) / (W > 16 ? 2.4f : 3.4f)) & 1;
+          uint32_t b = red ? 0xC81E1E : 0xE8ECF4;
+          b = lerpColor(b, 0x101420, clamp01(0.1f + 0.4f * (u + 1) / 2));  // lit by the moon on the left
+          if (!red && fabsf(u) < 0.3f && fabsf(pmod(Y, 4.8f) - 2.4f) < 0.5f) b = lerpColor(0xFFD070, 0x806020, 0.3f);  // a lit window
+          c = lerpColor(c, b, clamp01((1 - fabsf(u)) * hw * q * 2 + 0.5f));
+        }
+      }
+      // The beam: a pale cone reaching out to one side, longest side-on.
+      float dx = X - LX, dy = Y - LY;
+      if (dx * beamX > 0) {
+        float along = fabsf(dx) / (40 * fabsf(beamX) + 0.01f);
+        if (along < 1) {
+          float half = 0.7f + fabsf(dx) * 0.15f, perp = fabsf(dy - 0.06f * fabsf(dx));
+          float k = (1 - along) * clamp01(1 - perp / half) * sqrtf(fabsf(beamX));
+          c = lerpColor(c, 0xFFF2C8, min(1.0f, k * 0.8f));
+        }
+      }
+      fb[py][px] = c;
+    }
+  // Stars and the moon.
+  glow32(7, 5, 9, 0x1A2234, 1);
+  aaDisc(7 * q, 5 * q, 2.4f * q, 0xF4EED0, 1);
+  aaDisc(6.3f * q, 4.4f * q, 0.6f * q, 0xD8D0B0, 0.6f);
+  // A little boat with a light, passing along the horizon.
+  float bx = pmod(tt * 0.7f, 50) - 6;
+  if (bx < 18) {
+    aaLine(bx - 1.6f, SEA + 0.3f, bx + 1.6f, SEA + 0.3f, 0.5f, 0.4f, 0x0A0C14);
+    aaLine(bx, SEA, bx, SEA - 2.4f, 0.2f, 0.15f, 0x2A2C38);
+    glow32(bx + 0.8f, SEA - 0.6f, 2, 0x403010, 1);
+    blendPx((int)((bx + 0.8f) * q), (int)((SEA - 0.4f) * q), 0xFFD080, 0.9f);
+  }
+  // The gallery, the glowing lamp room and the roof.
+  aaLine(LX - 2.4f, LY + 1.6f, LX + 2.4f, LY + 1.6f, 0.45f, 0.45f, 0x30323C);
+  aaLine(LX - 0.8f, LY, LX + 0.8f, LY, 1.1f, 1.1f, lerpColor(0xFFD878, 0xFFFFFF, flash));
+  aaLine(LX, LY - 2.6f, LX, LY - 1.4f, 0.2f, 1.6f, 0x7A1414);
+  glow32(LX, LY, 4 + 10 * flash, lerpColor(0x604818, 0xFFF0C0, flash), 0.7f + flash);
+  // Waves breaking on the rocks, one after another.
+  for (int k = 0; k < 4; k++) {
+    float wx = 15.5f + k * 1.6f, sp = powf(max(0.0f, fsin(tt * 1.1f + k * 0.9f)), 3);
+    float wy = rockTop(wx) - 0.2f;
+    if (sp > 0.02f) {
+      aaDisc(wx * q, (wy - sp * 2.2f) * q, (0.8f + sp) * q, 0xD8E6F4, sp * 0.8f);
+      aaDisc((wx - 0.8f) * q, (wy - sp * 1.2f) * q, (0.6f + sp * 0.6f) * q, 0xF0F6FF, sp * 0.6f);
+    }
+  }
+  gammaAll();
 }
