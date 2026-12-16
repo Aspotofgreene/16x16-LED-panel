@@ -3619,3 +3619,121 @@ void fxLighthouse() {
   }
   gammaAll();
 }
+
+// ---- Great Wave: a big wave in the old Japanese woodblock style. It rises
+// in bands of deep and pale blue, its crest curls over into white claws of
+// foam, then crashes in a burst of spray while the next wave builds behind
+// it. Little boats ride the swell, a snowy mountain sits far off, and the
+// foam washes up a peach-coloured beach. Laid out on a 32x32 grid.
+struct WaveShape { float cx, A, curl, fall; };
+// One wave's shape partway (p, 0..1) through its life.
+static WaveShape waveAt(float p) {
+  WaveShape w;
+  w.cx = lerpf(5, 17, p);
+  float rise = smooth01(p / 0.4f), drop = smooth01((p - 0.62f) / 0.3f);
+  w.A = 15.5f * rise * (1 - drop);
+  w.curl = smooth01((p - 0.22f) / 0.36f);
+  w.fall = smooth01((p - 0.6f) / 0.2f);
+  return w;
+}
+static float waveBump(const WaveShape &w, float X) {  // 0..1: gentle back, steep front
+  float d = X - w.cx;
+  if (d < 0) return d < -15 ? 0 : 0.5f + 0.5f * fcos(d / 15 * PI);
+  return d > 3.5f ? 0 : 0.5f + 0.5f * fcos(d / 3.5f * PI);
+}
+
+void fxGreatWave() {
+  storyStart(40);  // it just carries on; the clock only tells autoplay when it may move on
+  const float T = 9, SEA = 22, SAND = 28.4f;
+  float tt = tsec, q = W / 32.0f, iq = 32.0f / W;
+  float P[2] = {pmod(tt / T, 1), pmod(tt / T + 0.5f, 1)};
+  WaveShape wv[2] = {waveAt(P[0]), waveAt(P[1])};
+  auto surf = [&](float X) {  // height of the sea's surface
+    float y = SEA + 0.5f * fsin(X * 0.9f - tt * 1.6f) + 0.3f * fsin(X * 1.7f + tt);
+    for (auto &w : wv) y = min(y, SEA - w.A * waveBump(w, X));
+    return y;
+  };
+  float wash = SAND - 0.6f + 0.9f * fsin(tt * 0.7f);
+  for (int py = 0; py < H; py++)
+    for (int px = 0; px < W; px++) {
+      float X = (px + 0.5f) * iq, Y = (py + 0.5f) * iq;
+      // Sky, deep blue above, paler toward the sea, with faint stars.
+      uint32_t c = lerpColor(0x0A2A9A, 0x6AA8E8, clamp01(Y / 20));
+      if (Y < 12 && fwHash(px * 61 + py * 113 + 990) > 0.975f) c = lerpColor(c, 0xC8D8FF, 0.35f + 0.25f * fsin(tt * 2 + px));
+      // A small snowy mountain far away.
+      float mh = 21.6f - 4 * max(0.0f, 1 - fabsf(X - 25) / 5);
+      if (Y > mh) c = lerpColor(c, Y < mh + 1.1f && mh < 19.5f ? 0xF0F4FF : 0x4A6AA8, clamp01((Y - mh) * q + 0.5f));
+      // The sea and the waves, in bands that follow the surface.
+      float s = surf(X), d = Y - s;
+      if (d > -0.5f) {
+        float k = d / 1.6f + 0.7f * vnoise(X * 0.25f - tt * 0.15f, Y * 0.35f);
+        float hgt = clamp01((SEA - s) / 10);  // how high the water stands here
+        uint32_t w = lerpColor(0x50BCF4, 0x1C54C0, clamp01(d / 14));
+        float fr = k - floorf(k);
+        if (fr < 0.32f) w = lerpColor(w, 0xB8ECFF, 0.8f * clamp01(1 - d / 16));  // pale streaks
+        else if (fr > 0.75f) w = lerpColor(w, 0x0C2A8A, 0.45f);                   // dark lines between them
+        if (hgt > 0.25f && vnoise(X * 0.9f - tt * 0.4f, Y * 0.9f + tt * 0.8f) > 0.68f - 0.1f * hgt)
+          w = lerpColor(w, 0xF4FAFF, 0.85f * hgt * clamp01(1 - d / 10));        // white foam on the wave's face
+        if (d < 1.1f) w = lerpColor(w, 0xF4FAFF, clamp01(1.1f - d) * clamp01((SEA - s) / 3));  // foam along a high crest
+        c = lerpColor(c, w, clamp01(d * q + 0.5f));
+      }
+      // Foam left behind after a wave crashes.
+      for (int i = 0; i < 2; i++) {
+        float f = smooth01((P[i] - 0.62f) / 0.12f) * (1 - smooth01((P[i] - 0.82f) / 0.18f));
+        if (f > 0 && Y > SEA - 3 && Y < SAND && fabsf(X - wv[i].cx - 2) < 12) {
+          float n = vnoise(X * 0.55f + i * 9, Y * 0.9f - tt * 0.6f);
+          c = lerpColor(c, 0xF4FAFF, f * clamp01(n * 2 - 0.55f) * clamp01(1 - fabsf(X - wv[i].cx - 2) / 12));
+        }
+      }
+      // The beach, with foam washing up and back.
+      if (Y > wash) {
+        uint32_t b = lerpColor(0xF4B890, 0xE8908A, clamp01((Y - SAND) / 4));
+        if (Y < wash + 0.9f) b = lerpColor(b, 0xF4FAFF, 0.8f);
+        c = lerpColor(c, b, clamp01((Y - wash) * q + 0.5f));
+      }
+      fb[py][px] = c;
+    }
+  // Little boats riding the swell.
+  for (int i = 0; i < 2; i++) {
+    float bx = pmod(tt * (0.9f + i * 0.4f) + i * 17, 44) - 6;
+    float sl = constrain((surf(bx + 1) - surf(bx - 1)) * 0.5f, -0.35f, 0.35f), by = max(surf(bx), SEA - 3.5f) - 0.3f;
+    aaLine(bx - 2.6f, by - 2.6f * sl, bx + 2.6f, by + 2.6f * sl, 0.55f, 0.55f, 0xE8C89A);
+    for (int k = -1; k <= 1; k++) aaLine(bx + k * 1.5f, by - 0.6f + k * 1.5f * sl, bx + k * 1.5f, by - 1.3f + k * 1.5f * sl, 0.3f, 0.3f, 0x24304A);
+  }
+  // Each big wave's curling crest: a tapering spiral lip, hollow inside,
+  // edged with foam and ending in white claws, then a burst of spray.
+  for (int i = 0; i < 2; i++) {
+    const WaveShape &w = wv[i];
+    if (w.A < 4 || w.curl <= 0) continue;
+    float R = w.A * 0.3f, Cx = w.cx + 0.4f, Cy = SEA - w.A + R + w.fall * 3;
+    float amax = PI * (0.2f + 0.8f * w.curl) + w.fall * 0.5f;
+    float lx = Cx, ly = Cy - R, ex = lx, ey = ly;
+    const int N = 14;
+    for (int j = 1; j <= N; j++) {
+      float a = amax * j / N, r = R * (1 - 0.3f * a / PI), th = 2.3f * (1 - 0.72f * j / N) * (W > 16 ? 1 : 1.2f);
+      float x = Cx + r * fsin(a), y = Cy - r * fcos(a);
+      aaLine(lx, ly, x, y, th, th, lerpColor(0x2A80E0, 0x8AD4F8, (float)j / N));
+      float ox = fsin(a), oy = -fcos(a);  // outward
+      aaLine(lx + ox * th * 0.7f, ly + oy * th * 0.7f, x + ox * th * 0.65f, y + oy * th * 0.65f, th * 0.5f, th * 0.5f, 0xF4FAFF);
+      if (j >= N / 2 && (j & 1) == 0) {  // claws of foam along its outer edge, reaching forward
+        float len = (1.3f + 0.9f * fwHash(j + i * 13 + 1040)) * (W > 16 ? 1 : 1.3f), ca = a + 0.5f;
+        aaLine(x + ox * th, y + oy * th, x + ox * th + len * fsin(ca), y + oy * th - len * fcos(ca), 0.5f, 0.2f, 0xF4FAFF);
+      }
+      lx = x, ly = y, ex = x, ey = y;
+    }
+    // The claws: white fingers of foam reaching out from the lip.
+    for (int k = 0; k < 5; k++) {
+      float a = amax + 0.1f + k * 0.5f, len = (1.8f + 1.0f * fwHash(k + i * 7 + 1000)) * (W > 16 ? 1 : 1.3f);
+      aaLine(ex, ey, ex + len * fsin(a), ey - len * fcos(a), 0.6f, 0.25f, 0xF4FAFF);
+    }
+    // Spray thrown up as it crashes, falling back down.
+    float cr = clamp01((P[i] - 0.6f) / 0.22f);
+    if (cr > 0 && cr < 1)
+      for (int j = 0; j < 18; j++) {
+        float h1 = fwHash(j * 3 + i * 50 + 1010), h2 = fwHash(j * 5 + i * 50 + 1020), tau = cr * 1.6f;
+        float sx = ex + (2 + 7 * h1) * tau, sy = ey - (5 + 6 * h2) * tau + 9 * tau * tau;
+        aaDisc(sx * q, sy * q, max(0.5f, (0.5f + 0.5f * h2) * (W > 16 ? 1 : 0.7f)) * q * (W > 16 ? 1 : 2), 0xF4FAFF, 0.9f * (1 - cr));
+      }
+  }
+  gammaAll();
+}
