@@ -3653,28 +3653,28 @@ void fxGreatWave() {
     for (auto &w : wv) y = min(y, SEA - w.A * waveBump(w, X));
     return y;
   };
-  float wash = SAND - 0.6f + 0.9f * fsin(tt * 0.7f);
+  const float wash = SAND - 0.4f;  // the shore stays put
   for (int py = 0; py < H; py++)
     for (int px = 0; px < W; px++) {
       float X = (px + 0.5f) * iq, Y = (py + 0.5f) * iq;
       // Sky, deep blue above, paler toward the sea, with faint stars.
-      uint32_t c = lerpColor(0x0A2A9A, 0x6AA8E8, clamp01(Y / 20));
+      uint32_t c = lerpColor(0x040E40, 0x24468C, clamp01(Y / 21));  // dark, so the bright wave stands out
       if (Y < 12 && fwHash(px * 61 + py * 113 + 990) > 0.975f) c = lerpColor(c, 0xC8D8FF, 0.35f + 0.25f * fsin(tt * 2 + px));
       // A small snowy mountain far away.
       float mh = 21.6f - 4 * max(0.0f, 1 - fabsf(X - 25) / 5);
-      if (Y > mh) c = lerpColor(c, Y < mh + 1.1f && mh < 19.5f ? 0xF0F4FF : 0x4A6AA8, clamp01((Y - mh) * q + 0.5f));
+      if (Y > mh) c = lerpColor(c, Y < mh + 1.1f && mh < 19.5f ? 0xF0F4FF : 0x5A72A8, clamp01((Y - mh) * q + 0.5f));
       // The sea and the waves, in bands that follow the surface.
       float s = surf(X), d = Y - s;
       if (d > -0.5f) {
         float k = d / 1.6f + 0.7f * vnoise(X * 0.25f - tt * 0.15f, Y * 0.35f);
         float hgt = clamp01((SEA - s) / 10);  // how high the water stands here
-        uint32_t w = lerpColor(0x50BCF4, 0x1C54C0, clamp01(d / 14));
+        uint32_t w = lerpColor(0x78D4FF, 0x2A66D0, clamp01(d / 16));
         float fr = k - floorf(k);
-        if (fr < 0.32f) w = lerpColor(w, 0xB8ECFF, 0.8f * clamp01(1 - d / 16));  // pale streaks
-        else if (fr > 0.75f) w = lerpColor(w, 0x0C2A8A, 0.45f);                   // dark lines between them
+        if (fr < 0.36f) w = lerpColor(w, 0xE0F8FF, 0.85f * clamp01(1 - d / 18));  // pale streaks
+        else if (fr > 0.78f) w = lerpColor(w, 0x0C2A8A, 0.5f);                   // dark lines between them
         if (hgt > 0.25f && vnoise(X * 0.9f - tt * 0.4f, Y * 0.9f + tt * 0.8f) > 0.68f - 0.1f * hgt)
           w = lerpColor(w, 0xF4FAFF, 0.85f * hgt * clamp01(1 - d / 10));        // white foam on the wave's face
-        if (d < 1.1f) w = lerpColor(w, 0xF4FAFF, clamp01(1.1f - d) * clamp01((SEA - s) / 3));  // foam along a high crest
+        if (d < 1.8f) w = lerpColor(w, 0xFFFFFF, clamp01((1.8f - d) * 0.9f) * clamp01((SEA - s) / 2.5f));  // a bright white rim along a high crest
         c = lerpColor(c, w, clamp01(d * q + 0.5f));
       }
       // Foam left behind after a wave crashes.
@@ -3688,7 +3688,7 @@ void fxGreatWave() {
       // The beach, with foam washing up and back.
       if (Y > wash) {
         uint32_t b = lerpColor(0xF4B890, 0xE8908A, clamp01((Y - SAND) / 4));
-        if (Y < wash + 0.9f) b = lerpColor(b, 0xF4FAFF, 0.8f);
+        if (Y < wash + 0.9f) b = lerpColor(b, 0xF4FAFF, 0.55f + 0.3f * vnoise(X * 0.7f, tt * 0.5f));  // foam at the water's edge
         c = lerpColor(c, b, clamp01((Y - wash) * q + 0.5f));
       }
       fb[py][px] = c;
