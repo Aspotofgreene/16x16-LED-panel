@@ -3752,3 +3752,310 @@ void fxTrain() {
   }
   gammaAll();
 }
+
+// ---- Turbo Road: a race seen from above ------------------------------------
+// Lights out on the grid, through forest, desert, a broken bridge and a neon
+// city at night, overtaking all the way; nitro, a jump, a photo finish and
+// victory donuts. Lengths are in 32nds of the canvas; s runs along the road.
+const float RACE_LEN = 35, RACE_HALF = 8.2f, RACE_Y = 22;
+const float RACE_JUMP = 18.2f, RACE_AIR = 1.4f, RACE_FIN = 28.6f;
+float raceZ[3], raceGap, raceFin;                 // where the scenery changes, the gap, the finish
+struct RacePuff { float x, s, vx, vs, age, life; uint32_t c; } racePuffs[30];
+struct RaceSkid { float x, s, a; } raceSkids[70];
+int racePuffN, raceSkidN;
+
+// Distance driven by time t: the speeds below, joined by straight lines.
+float raceDist(float t) {
+  static const float K[][2] = {{0, 0}, {3, 0}, {4.6f, 25}, {12.8f, 27}, {13.2f, 44}, {15, 44}, {16, 29}, {25.4f, 29}, {25.8f, 46}, {28.4f, 46}, {30.2f, 0}, {99, 0}};
+  float d = 0;
+  for (int i = 1; i < 12 && t > K[i - 1][0]; i++) {
+    float u = min(t, K[i][0]) - K[i - 1][0], w = K[i][0] - K[i - 1][0];
+    d += u * (K[i - 1][1] + 0.5f * (K[i][1] - K[i - 1][1]) * u / w);
+  }
+  return d;
+}
+// The middle of the road at s: straight at the start and the finish.
+float raceMid(float s) {
+  return (9 * fsin(s * 0.032f) + 2.5f * fsin(s * 0.07f)) * smooth01((s - 14) / 45) * smooth01((raceFin - 14 - s) / 45);
+}
+// The player's place across the road.
+float raceLat(float t) {
+  static const float K[][3] = {{7.3f, 8, -4}, {10.4f, 11.1f, 4}, {16.4f, 17.4f, 0}, {20, 20.8f, -4}, {23.6f, 24.4f, 4}, {24.7f, 25.3f, -4}, {28.9f, 29.8f, 0}};
+  float x = 4;
+  for (auto &k : K) x = lerpf(x, k[2], smooth01((t - k[0]) / (k[1] - k[0])));
+  return x;
+}
+void racePuff(float x, float s, float vx, float vs, float life, uint32_t c) {
+  racePuffs[racePuffN++ % 30] = {x, s, vx, vs, 0, life, c};
+}
+
+// A racing car from above, nose along angle a (0 = up the panel), size k.
+void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t stripe, float q, bool lamps, bool brake) {
+  float ca = cosf(a), sa = sinf(a), r = 5.6f * k;
+  int n = q < 0.6f ? 4 : 3;
+  uint32_t lit = lerpColor(body, 0xFFFFFF, 0.4f), dark = lerpColor(body, 0x000000, 0.45f);
+  for (int y = max(0, (int)floorf((cy - r) * q)); y <= min(H - 1, (int)ceilf((cy + r) * q)); y++)
+    for (int x = max(0, (int)floorf((cx - r) * q)); x <= min(W - 1, (int)ceilf((cx + r) * q)); x++) {
+      int R = 0, G = 0, B = 0, hits = 0;
+      for (int j = 0; j < n * n; j++) {
+        float X = ((x + (j % n + 0.5f) / n) / q - cx) / k, Y = ((y + (j / n + 0.5f) / n) / q - cy) / k;
+        float u = X * ca + Y * sa, v = X * sa - Y * ca, au = fabsf(u);  // u: to the right, v: forward
+        uint32_t c;
+        float wide = v > 1.5f ? 2.4f - 0.09f * sqf(v - 1.5f) : 2.4f;
+        if (v < -3.5f && v > -4.7f && au < 2.8f) c = brake && au > 1 ? 0xFF3018 : v > -4.1f ? body : dark;  // rear wing
+        else if (fabsf(fabsf(v) - 2.7f) < 1.0f && au > 2.0f && au < 2.9f) c = 0x101014;                      // tyres
+        else if (fabsf(v) < 4.6f && au < wide) {
+          c = u < -1.5f ? lit : u > 1.6f ? dark : body;
+          if (v > 3.6f && au > 0.9f) c = lamps ? 0xFFFFD0 : 0xFFE890;      // headlamps
+          else if (v > 0.5f && v < 1.8f && au < 1.8f) c = 0x18344C;        // windscreen
+          else if (v < -1.7f && v > -2.6f && au < 1.6f) c = 0x18344C;      // rear window
+          else if (q > 0.6f ? au < 0.62f : false) c = stripe;
+          if (q < 0.6f && v < 3.6f) c = fabsf(v - 1.1f) < 1 ? 0x18344C : body;  // one panel: plain, strong colours
+        } else continue;
+        R += c >> 16 & 255, G += c >> 8 & 255, B += c & 255, hits++;
+      }
+      if (hits) blendPx(x, y, (uint32_t)(R / hits) << 16 | (uint32_t)(G / hits) << 8 | (B / hits), hits / float(n * n));
+    }
+}
+
+void fxRace() {
+  if (storyStart(RACE_LEN)) {
+    for (auto &p : racePuffs) p.age = 1, p.life = 0;
+    for (auto &k : raceSkids) k.a = 0;
+    raceZ[0] = raceDist(9) + 12, raceZ[1] = raceDist(15.6f) + 12, raceZ[2] = raceDist(21) + 14;
+    raceGap = raceDist(RACE_JUMP + RACE_AIR / 2), raceFin = raceDist(RACE_FIN);
+  }
+  float q = W / 32.0f, t = storyT, dt = min(sdt(), 0.05f), d = raceDist(t);
+  float v = (raceDist(t + 0.05f) - raceDist(t - 0.05f)) * 10;
+  float cam = raceMid(d + 3) * 0.85f;
+  float night = smooth01((d - raceZ[2] + 40) / 40);
+  bool nitro = (t > 12.8f && t < 15) || (t > 25.4f && t < 28.4f);
+  float air = t > RACE_JUMP && t < RACE_JUMP + RACE_AIR ? sinf(PI * (t - RACE_JUMP) / RACE_AIR) : 0;
+  auto SX = [&](float wx) { return wx - cam + 16; };
+  auto SY = [&](float s) { return RACE_Y - (s - d); };
+
+  // ---- The ground, row by row ----
+  for (int y = 0; y < H; y++) {
+    float s = d + RACE_Y - (y + 0.5f) / q, mid = raceMid(s), edgePx = 0.5f / q;
+    int zone = s < raceZ[0] ? 0 : s < raceZ[1] ? 1 : s < raceZ[2] ? 2 : 3;
+    int blk = (int)floorf(s / 12);
+    float bl = s - blk * 12, bmid = raceMid(blk * 12 + 6);
+    bool stripe = pmod(s, 5) < 2.5f, dash = pmod(s, 8) < 4;
+    float fin = s - raceFin, ramp = raceGap - 7 - s;
+    for (int x = 0; x < W; x++) {
+      float wx = (x + 0.5f) / q - 16 + cam, u = wx - mid, au = fabsf(u);
+      uint32_t c;
+      bool hole = zone == 2 && fabsf(s - raceGap + 1.2f * fsin(wx * 1.9f)) < 6.5f;
+      if (au < RACE_HALF && !hole) {
+        c = zone == 1 ? 0x6E6460 : zone == 3 ? 0x2C2C48 : 0x5A5C68;
+        if (dash && au < max(0.45f, edgePx)) c = zone == 3 ? 0xFFE060 : 0xF0F0F0;
+        if (zone == 2 && ramp > 0 && ramp < 7)                               // the ramp, marked with arrows
+          c = pmod(s - au * 0.7f, 3.4f) < 1.7f ? 0xFFB010 : 0x40302C;
+        if (fabsf(s - 7) < 1.6f || fabsf(fin) < 3)                           // start and finish
+          c = ((int)floorf((u + 40) / 2) + (int)floorf((s - (fabsf(fin) < 3 ? raceFin - 4 : 5.4f)) / 2)) & 1 ? 0xFFFFFF : 0x101014;
+      } else if (au < RACE_HALF + 1.3f && !hole) {                            // the edge of the road
+        if (zone == 0) c = stripe ? 0xF02818 : 0xF4F4F4;
+        else if (zone == 1) c = 0xF0C050;
+        else if (zone == 2) c = stripe ? 0xE8ECF0 : 0x8890A0;
+        else c = lerpColor(u < 0 ? 0xC01070 : 0x0880B0, u < 0 ? 0xFF50C0 : 0x40F0FF, sqf(0.5f + 0.5f * fsin(s * 0.35f - t * 9)));
+      } else if (zone == 0) {                                                 // meadow, mown in bands
+        c = pmod(s + wx * 0.4f, 12) < 6 ? 0x2E9A34 : 0x268A2C;
+        if (fwHash((int)floorf(wx / 1.6f) * 31 + (int)floorf(s / 1.6f) * 57 + 9000) > 0.95f) c = 0xFFE860;
+      } else if (zone == 1) {                                                 // dunes
+        c = lerpColor(0xD08838, 0xF0B45C, 0.5f + 0.5f * fsin(s * 0.55f + 1.5f * fsin(wx * 0.3f)));
+      } else if (zone == 2) {                                                 // the sea far below
+        float w = fsin(wx * 0.5f + s * 0.33f + t * 1.6f) + fsin(s * 0.7f - wx * 0.22f - t * 1.1f);
+        c = lerpColor(0x0A4C98, 0x1C84C8, clamp01(0.5f + 0.3f * w));
+        if (w > 1.6f) c = 0xA0E4FF;
+        if (au < RACE_HALF + 4 && u > 0) c = lerpColor(c, 0x062850, 0.5f);    // the bridge's shadow
+      } else {                                                                // city blocks, outlined in neon
+        static const uint32_t NEON[5] = {0xFF2890, 0x20D8FF, 0xA040FF, 0xFF8A20, 0x30F090};
+        float bu = fabsf(wx - bmid) - RACE_HALF - 3.4f;
+        int hb = blk * 2 + (u > 0);
+        c = 0x141428;
+        if (bu > 0 && bl > 1 && bl < 11) {
+          bool line = bu < max(0.9f, 1 / q) || bl < 1 + max(0.9f, 1 / q) || bl > 11 - max(0.9f, 1 / q);
+          c = line ? NEON[(int)(fwHash(hb + 7100) * 4.99f)] : 0x242044;
+          if (!line && ((int)(bl / 1.5f) & 1) && ((int)(bu / 1.5f) & 1) && fwHash(hb * 37 + (int)(bl / 1.5f) * 5 + (int)(bu / 1.5f)) > 0.35f) c = 0xFFD070;
+        }
+      }
+      // The crowd at the finish, jumping up and down.
+      if (fin > -34 && fin < 22 && au > RACE_HALF + 1.6f && au < RACE_HALF + 6.6f) {
+        int px = (int)floorf(wx / 1.5f), ps = (int)floorf(s / 1.5f), hp = px * 41 + ps * 17 + 5000;
+        float hop = fsin(t * 9 + fwHash(hp) * 6.28f);
+        c = lerpColor(0x201828, hsv(fwHash(hp + 3) * 65535, 200), 0.55f + 0.45f * hop);
+      }
+      // Dusk falls on the way to the city; the headlamps light the road.
+      if (night > 0) {
+        if (zone != 3) c = lerpColor(c, 0x141030, night * 0.55f);
+        float ahead = s - d - 4, off = fabsf(wx - raceMid(s) - raceLat(t));
+        if (ahead > 0 && ahead < 17 && t < 29) {
+          float b = clamp01(1.6f - off / (1.2f + ahead * 0.2f)) * (1 - ahead / 17) * night * 0.5f;
+          if (b > 0) c = lerpColor(c, 0xFFF0B0, b);
+        }
+      }
+      fb[y][x] = c;
+    }
+  }
+
+  // ---- Tyre marks ----
+  float lat = raceLat(t), slope = (raceMid(d + 1) - raceMid(d - 1)) * 0.5f;
+  float vlat = (raceLat(t + 0.04f) - raceLat(t - 0.04f)) / 0.08f;
+  float ang = atanf(slope) + (v > 4 ? 1.0f * vlat / v : 0), carX = raceMid(d) + lat, carS = d;
+  bool donut = t > 29.9f && t < 32.6f;
+  if (t > 29.9f) {                               // three victory spins
+    float g = smooth01((t - 29.9f) / 2.7f) * 6 * PI;
+    ang += g, carX += 3 * (1 - cosf(g)) * 0.5f * (g < 6 * PI ? 1 : 0), carS += 2.5f * sinf(g);
+  }
+  bool skid = !air && (donut || fabsf(vlat) > 6 || (t > 3 && t < 4.1f) || (t > 28.7f && t < 30));
+  if (dt > 0) raceSkids[raceSkidN++ % 70] = {carX - sinf(ang) * 2.6f, carS - cosf(ang) * 2.6f, skid ? ang + 100 : 0};
+  for (auto &k : raceSkids) {
+    if (k.a == 0) continue;
+    float a = k.a - 100;
+    for (int side = -1; side <= 1; side += 2)
+      aaDisc(SX(k.x + cosf(a) * 2.2f * side) * q, SY(k.s - sinf(a) * 2.2f * side) * q, 0.65f * q, 0x101014, 0.6f);
+  }
+
+  // ---- Things beside the road, and out at sea ----
+  for (int k = (int)floorf((d - 14) / 6.5f); k * 6.5f < d + 28; k++) {
+    float s = k * 6.5f;
+    int zone = s < raceZ[0] - 2 ? 0 : s < raceZ[1] - 3 ? 1 : s < raceZ[2] ? 2 : 3;
+    if (zone > 1) continue;
+    for (int side = -1; side <= 1; side += 2) {
+      int h = k * 2 + (side > 0) + 8000;
+      float X = SX(raceMid(s) + side * (RACE_HALF + 4.6f + 3.5f * fwHash(h))), Y = SY(s + 3 * fwHash(h + 300));
+      if (zone == 0) {                           // round trees, lit from the left
+        float r = 2.3f + 1.1f * fwHash(h + 90);
+        aaDisc((X + 0.9f) * q, (Y + 1) * q, r * q, 0x0C4014, 0.7f);
+        aaDisc(X * q, Y * q, r * q, 0x0E6A20);
+        aaDisc((X - 0.5f) * q, (Y - 0.6f) * q, r * 0.68f * q, 0x2CA834);
+        aaDisc((X - 0.9f) * q, (Y - 1) * q, r * 0.32f * q, 0x80DC50);
+      } else if (h % 3 == 0) {                   // boulders
+        aaDisc((X + 0.7f) * q, (Y + 0.7f) * q, 2 * q, 0x80481C, 0.7f);
+        aaDisc(X * q, Y * q, 1.9f * q, 0xA85830);
+        aaDisc((X - 0.5f) * q, (Y - 0.5f) * q, 1.1f * q, 0xD88850);
+      } else {                                   // cacti
+        aaLine(X, Y + 3, X, Y - 2.5f, 0.85f, 0.75f, 0x187838);
+        aaLine(X - 2, Y, X - 2, Y - 1.4f, 0.55f, 0.5f, 0x187838), aaLine(X - 2, Y, X, Y + 0.4f, 0.55f, 0.5f, 0x187838);
+        aaLine(X + 2, Y - 0.8f, X + 2, Y - 2, 0.55f, 0.5f, 0x187838), aaLine(X + 2, Y - 0.6f, X, Y, 0.55f, 0.5f, 0x187838);
+      }
+    }
+  }
+  for (int i = 0; i < 3; i++) {                  // sailing boats under the bridge
+    float s = raceZ[1] + 24 + i * 46, side = i & 1 ? 1 : -1, X = SX(raceMid(s) + side * (RACE_HALF + 5)), Y = SY(s);
+    if (Y < -8 || Y > 40) continue;
+    aaLine(X, Y + 5, X, Y + 2, 1.3f, 0.6f, 0x90D0F0, 0.6f);
+    aaLine(X, Y + 2, X, Y - 2.2f, 1.3f, 0.5f, 0xB05828);
+    aaLine(X - 0.6f, Y + 0.8f, X + 1.8f, Y - 0.4f, 0.8f, 0.4f, 0xFFFFFF);
+  }
+
+  // ---- Nitro bottles, glowing on the road ----
+  static const float NOS[2] = {12.8f, 25.4f};
+  for (float nt : NOS) {
+    float s = raceDist(nt) + 3, X = SX(raceMid(s) + raceLat(nt)), Y = SY(s);
+    if (t > nt || Y < -5) continue;
+    glow32(X, Y, 5 + fsin(t * 9), 0x1060A0);
+    aaLine(X, Y - 1, X, Y + 1.4f, 1.3f, 1.3f, 0x20C0FF);
+    aaLine(X, Y - 2.4f, X, Y - 2, 0.6f, 0.6f, 0xFFFFFF);
+    aaDisc((X - 0.3f) * q, Y * q, 0.6f * q, 0xE0FFFF);
+  }
+
+  // ---- The rivals ----
+  struct Rival { float pass, rel, lat; uint32_t c, st; };
+  static const Rival RV[] = {{9.4f, 9, 4, 0x20C0FF, 0xFFFFFF}, {12.2f, 9, -4, 0xFF9010, 0x202020}, {14.2f, 20, -4, 0x30D850, 0xFFFFFF}, {21.8f, 9, 4, 0xF0F0F0, 0x2050FF}};
+  auto rival = [&](float off, float rl, uint32_t c, uint32_t st) {
+    float s = d + off, Y = SY(s);
+    if (Y < -7 || Y > 39) return;
+    float X = SX(raceMid(s) + rl), a = atanf((raceMid(s + 1) - raceMid(s - 1)) * 0.5f);
+    drawRacer(X + 0.8f, Y + 0.8f, a, 1, 0x101014, 0x101014, q, false, false);
+    drawRacer(X, Y, a, 1, c, st, q, night > 0.3f, night > 0.3f);
+    if (night > 0.3f) glow32(X, Y + 5, 3, 0x601008);
+  };
+  for (auto &r : RV) rival(r.rel * (r.pass - t), r.lat, r.c, r.st);
+  // The blue-violet car beside us on the grid gets away first, then is caught.
+  if (t < 8) rival(t < 3 ? 1 : t < 4.6f ? lerpf(1, 13, smooth01((t - 3) / 1.6f)) : 13 - 11 * (t - 4.6f), -4, 0x7040FF, 0xFFFFFF);
+  // The champion in gold: leads from the lights, and holds us up in the city.
+  if (t < 6) rival(t < 3 ? 12 : 12 + 9 * sqf(t - 3), 4, 0xFFC818, 0x101010);
+  else if (t > 22.4f && t < 29)
+    rival(t < 24.2f ? lerpf(30, 11.5f, smooth01((t - 22.4f) / 1.8f)) : t < 25.8f ? 11.5f : 11.5f - 14 * (t - 25.8f),
+          lerpf(-4, 4, smooth01((t - 24.6f) / 0.7f)), 0xFFC818, 0x101010);
+
+  // ---- Smoke and sparks ----
+  auto often = [&](float rate) { return rnd(0, 1) < rate * dt; };
+  if (skid && often(donut ? 26 : 18)) racePuff(carX - sinf(ang) * 3.5f + rnd(-2, 2), carS - cosf(ang) * 3.5f, rnd(-3, 3), rnd(-3, 3), 0.8f, 0xD8D8E0);
+  if (t < 3 && often(9)) racePuff(carX + rnd(-1.5f, 1.5f), carS - 5, rnd(-1, 1), -4, 0.6f, 0xA0A0A8);
+  static float airWas;
+  if (airWas > 0 && air == 0 && t > RACE_JUMP + RACE_AIR && t < RACE_JUMP + RACE_AIR + 1)
+    for (int i = 0; i < 14; i++) racePuff(carX + rnd(-2.5f, 2.5f), carS - 2, rnd(-14, 14), v + rnd(-16, 8), rnd(0.25f, 0.5f), i & 1 ? 0xFFD040 : 0xFF8020);
+  airWas = air;
+  for (auto &p : racePuffs) {
+    if (p.age >= p.life) continue;
+    p.age += dt, p.x += p.vx * dt, p.s += p.vs * dt;
+    bool smoke = (p.c & 0xFF) > 0x80;
+    float u = clamp01(p.age / p.life);
+    aaDisc(SX(p.x) * q, SY(p.s) * q, (smoke ? 0.9f + 2.2f * u : 0.7f) * q, p.c, (smoke ? 0.55f : 1.0f) * (1 - u));
+  }
+
+  // ---- The player: red with a white stripe ----
+  float X = SX(carX), Y = SY(carS), k = 1 + 0.4f * air;
+  if (t < 3) X += 0.25f * fsin(t * 60);          // engine rumbling on the grid
+  drawRacer(X + 0.8f + 3.5f * air, Y + 0.8f + 4 * air, ang, 1, 0x081018, 0x081018, q, false, false);  // shadow
+  if (nitro) {                                   // blue-white flames
+    float f = 5 + 1.6f * fsin(t * 47) + fsin(t * 31), sx = sinf(ang), cy = cosf(ang);
+    for (int side = -1; side <= 1; side += 2) {
+      float fx = X - sx * 4.5f + cy * 1.2f * side, fy = Y + cy * 4.5f + sx * 1.2f * side;
+      aaLine(fx, fy, fx - sx * f, fy + cy * f, 1.1f, 0.2f, 0xFF7010);
+      aaLine(fx, fy, fx - sx * f * 0.6f, fy + cy * f * 0.6f, 0.8f, 0.2f, 0x50C0FF);
+      aaLine(fx, fy, fx - sx * f * 0.25f, fy + cy * f * 0.25f, 0.6f, 0.3f, 0xFFFFFF);
+    }
+    glow32(X, Y + 7, 8, 0x803010);
+  }
+  drawRacer(X, Y, ang, k, 0xFF1C14, 0xFFFFFF, q, night > 0.3f, t > 28.6f && t < 30);
+  if (nitro)                                     // wind streaks
+    for (int i = 0; i < 7; i++) {
+      float ph = t * 1.9f + fwHash(i + 600), cyc = floorf(ph), sy = (ph - cyc) * 48 - 8, sx = fwHash(i * 13 + (int)cyc * 7 + 650) * 32;
+      if (fabsf(sx - X) > 4) aaLine(sx, sy, sx, sy + 6, 0.3f, 0.3f, 0xE0F4FF, 0.6f);
+    }
+
+  // ---- Starting lights ----
+  if (t < 4.2f) {
+    float up = -9 * smooth01((t - 3.6f) / 0.6f);
+    aaLine(7, 4 + up, 25, 4 + up, 3, 3, 0x101018);
+    for (int i = 0; i < 3; i++) {
+      bool on = t > 0.6f + i * 0.7f, go = t >= 3;
+      float lx = 9 + i * 7;
+      aaDisc(lx * q, (4 + up) * q, 2.1f * q, go ? 0x30FF40 : on ? 0xFF2010 : 0x401410);
+      if (go || on) glow32(lx, 4 + up, 5, go ? 0x108018 : 0x801008, 0.8f);
+    }
+  }
+  // ---- Confetti and the cup ----
+  if (t > RACE_FIN)
+    for (int i = 0; i < 34; i++) {
+      float cyT = t - RACE_FIN - fwHash(i + 40) * 1.5f;
+      if (cyT < 0) continue;
+      float yy = pmod(cyT * (9 + 6 * fwHash(i + 60)), 36) - 2, xx = fwHash(i + 80) * 32 + 1.5f * fsin(t * 3 + i);
+      aaDisc(xx * q, yy * q, 0.7f * q, hsv(fwHash(i + 120) * 65535), 0.5f + 0.5f * fabsf(fsin(t * 6 + i)));
+    }
+  if (t > 31.6f) {
+    float cy = lerpf(-12, 9, smooth01((t - 31.6f) / 0.8f)), g = pmod(t * 9, 16) - 8;
+    glow32(16, cy, 13, 0x604008);
+    for (int side = -1; side <= 1; side += 2) {  // handles
+      aaLine(16 + side * 4, cy - 4, 16 + side * 6.6f, cy - 4, 0.6f, 0.6f, 0xE09010);
+      aaLine(16 + side * 6.6f, cy - 4, 16 + side * 6, cy - 0.8f, 0.6f, 0.6f, 0xE09010);
+      aaLine(16 + side * 6, cy - 0.8f, 16 + side * 3, cy + 0.6f, 0.6f, 0.6f, 0xE09010);
+    }
+    for (int y = max(0, (int)((cy - 6) * q)); y <= min(H - 1, (int)((cy + 8) * q)); y++)
+      for (int x = 0; x < W; x++) {
+        float u = (x + 0.5f) / q - 16, w = (y + 0.5f) / q - cy, half = w < -5.5f ? 0 : w < 1 ? 4.6f - 0.09f * sqf(max(0.0f, w + 4)) : w < 3 ? 3.4f - 1.2f * (w - 1) : w < 4.6f ? 0.9f : w < 6.6f ? 3.6f : 0;
+        if (w >= 1 && w < 3) half = max(half, 0.9f);
+        float cov = clamp01((half - fabsf(u)) * q + 0.5f);
+        if (half <= 0 || cov <= 0) continue;
+        uint32_t c = u < -half * 0.35f ? 0xFFE880 : u > half * 0.45f ? 0xC87808 : 0xFFB818;
+        if (w >= 4.6f) c = 0x8A4A20;
+        else if (fabsf(u + w * 0.5f - g) < 0.9f) c = 0xFFFFFF;  // a gleam sliding across
+        blendPx(x, y, c, cov);
+      }
+  }
+  gammaAll();
+  storyFade(RACE_LEN);
+}
