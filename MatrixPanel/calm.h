@@ -3789,32 +3789,30 @@ void racePuff(float x, float s, float vx, float vs, float life, uint32_t c) {
   racePuffs[racePuffN++ % 30] = {x, s, vx, vs, 0, life, c};
 }
 
-// A racing car from above, nose along angle a (0 = up the panel), size k.
-void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t stripe, float q, bool lamps, bool brake) {
-  float ca = cosf(a), sa = sinf(a), r = 5.6f * k;
-  int n = q < 0.6f ? 4 : 3;
-  uint32_t lit = lerpColor(body, 0xFFFFFF, 0.4f), dark = lerpColor(body, 0x000000, 0.45f);
+// A formula racer from above, nose along angle a (0 = up the panel), size k.
+// B body, L light body, K tyre, S helmet, W visor. Each pixel takes the one
+// colour that covers most of it, so the car stays crisp when it turns.
+const char *const RACE_FORMULA[11] = {"BBBBBBB", "...B...", "KK.B.KK", "KKBBBKK", "..BSB..", ".BBWBB.", ".BBSBB.", ".BBBBB.", "KKBBBKK", "KK.B.KK", ".LLLLL."};
+void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t tyre, float q, bool shadow = false) {
+  cx = (floorf(cx * q) + 0.5f) / q, cy = (floorf(cy * q) + 0.5f) / q;  // whole pixels keep the details sharp
+  const uint32_t pal[5] = {body, lerpColor(body, 0xFFFFFF, 0.45f), tyre, 0xFFFFFF, 0x285A96};
+  const int n = 4;
+  float ca = cosf(a), sa = sinf(a), r = 6.6f * k;
   for (int y = max(0, (int)floorf((cy - r) * q)); y <= min(H - 1, (int)ceilf((cy + r) * q)); y++)
     for (int x = max(0, (int)floorf((cx - r) * q)); x <= min(W - 1, (int)ceilf((cx + r) * q)); x++) {
-      int R = 0, G = 0, B = 0, hits = 0;
+      int tally[5] = {0}, hits = 0, best = 0;
       for (int j = 0; j < n * n; j++) {
         float X = ((x + (j % n + 0.5f) / n) / q - cx) / k, Y = ((y + (j / n + 0.5f) / n) / q - cy) / k;
-        float u = X * ca + Y * sa, v = X * sa - Y * ca, au = fabsf(u);  // u: to the right, v: forward
-        uint32_t c;
-        float wide = v > 1.5f ? 2.4f - 0.09f * sqf(v - 1.5f) : 2.4f;
-        if (v < -3.5f && v > -4.7f && au < 2.8f) c = brake && au > 1 ? 0xFF3018 : v > -4.1f ? body : dark;  // rear wing
-        else if (fabsf(fabsf(v) - 2.7f) < 1.0f && au > 2.0f && au < 2.9f) c = 0x101014;                      // tyres
-        else if (fabsf(v) < 4.6f && au < wide) {
-          c = u < -1.5f ? lit : u > 1.6f ? dark : body;
-          if (v > 3.6f && au > 0.9f) c = lamps ? 0xFFFFD0 : 0xFFE890;      // headlamps
-          else if (v > 0.5f && v < 1.8f && au < 1.8f) c = 0x18344C;        // windscreen
-          else if (v < -1.7f && v > -2.6f && au < 1.6f) c = 0x18344C;      // rear window
-          else if (q > 0.6f ? au < 0.62f : false) c = stripe;
-          if (q < 0.6f && v < 3.6f) c = fabsf(v - 1.1f) < 1 ? 0x18344C : body;  // one panel: plain, strong colours
-        } else continue;
-        R += c >> 16 & 255, G += c >> 8 & 255, B += c & 255, hits++;
+        int col = (int)floorf(X * ca + Y * sa + 3.5f), row = (int)floorf(5.5f - (X * sa - Y * ca));
+        if (col < 0 || col > 6 || row < 0 || row > 10) continue;
+        char g = RACE_FORMULA[row][col];
+        if (g == '.') continue;
+        tally[g == 'B' ? 0 : g == 'L' ? 1 : g == 'K' ? 2 : g == 'S' ? 3 : 4]++, hits++;
       }
-      if (hits) blendPx(x, y, (uint32_t)(R / hits) << 16 | (uint32_t)(G / hits) << 8 | (B / hits), hits / float(n * n));
+      for (int i = 1; i < 5; i++)
+        if (tally[i] > tally[best]) best = i;
+      float cov = clamp01(hits * 2.0f / (n * n) - 0.5f);
+      if (cov > 0) blendPx(x, y, shadow ? 0x08080C : pal[best], shadow ? cov * 0.7f : cov);
     }
 }
 
@@ -3888,7 +3886,7 @@ void fxRace() {
       // Dusk falls on the way to the city; the headlamps light the road.
       if (night > 0) {
         if (zone != 3) c = lerpColor(c, 0x141030, night * 0.55f);
-        float ahead = s - d - 4, off = fabsf(wx - raceMid(s) - raceLat(t));
+        float ahead = s - d - 5.5f, off = fabsf(wx - raceMid(s) - raceLat(t));
         if (ahead > 0 && ahead < 17 && t < 29) {
           float b = clamp01(1.6f - off / (1.2f + ahead * 0.2f)) * (1 - ahead / 17) * night * 0.5f;
           if (b > 0) c = lerpColor(c, 0xFFF0B0, b);
@@ -3908,12 +3906,12 @@ void fxRace() {
     ang += g, carX += 3 * (1 - cosf(g)) * 0.5f * (g < 6 * PI ? 1 : 0), carS += 2.5f * sinf(g);
   }
   bool skid = !air && (donut || fabsf(vlat) > 6 || (t > 3 && t < 4.1f) || (t > 28.7f && t < 30));
-  if (dt > 0) raceSkids[raceSkidN++ % 70] = {carX - sinf(ang) * 2.6f, carS - cosf(ang) * 2.6f, skid ? ang + 100 : 0};
+  if (dt > 0) raceSkids[raceSkidN++ % 70] = {carX - sinf(ang) * 3.5f, carS - cosf(ang) * 3.5f, skid ? ang + 100 : 0};
   for (auto &k : raceSkids) {
     if (k.a == 0) continue;
     float a = k.a - 100;
     for (int side = -1; side <= 1; side += 2)
-      aaDisc(SX(k.x + cosf(a) * 2.2f * side) * q, SY(k.s - sinf(a) * 2.2f * side) * q, 0.65f * q, 0x101014, 0.6f);
+      aaDisc(SX(k.x + cosf(a) * 3 * side) * q, SY(k.s - sinf(a) * 3 * side) * q, 0.65f * q, 0x101014, 0.6f);
   }
 
   // ---- Things beside the road, and out at sea ----
@@ -3961,24 +3959,23 @@ void fxRace() {
   }
 
   // ---- The rivals ----
-  struct Rival { float pass, rel, lat; uint32_t c, st; };
-  static const Rival RV[] = {{9.4f, 9, 4, 0x20C0FF, 0xFFFFFF}, {12.2f, 9, -4, 0xFF9010, 0x202020}, {14.2f, 20, -4, 0x30D850, 0xFFFFFF}, {21.8f, 9, 4, 0xF0F0F0, 0x2050FF}};
-  auto rival = [&](float off, float rl, uint32_t c, uint32_t st) {
+  struct Rival { float pass, rel, lat; uint32_t c; };
+  static const Rival RV[] = {{9.4f, 9, 4, 0x00C8FF}, {12.2f, 9, -4, 0xF0F0F0}, {14.2f, 20, -4, 0x20F040}, {21.8f, 9, 4, 0xFF7000}};
+  uint32_t tyre = lerpColor(0x121218, 0x62627E, night);  // lighter at night, to show on the dark road
+  auto rival = [&](float off, float rl, uint32_t c) {
     float s = d + off, Y = SY(s);
     if (Y < -7 || Y > 39) return;
     float X = SX(raceMid(s) + rl), a = atanf((raceMid(s + 1) - raceMid(s - 1)) * 0.5f);
-    drawRacer(X + 0.8f, Y + 0.8f, a, 1, 0x101014, 0x101014, q, false, false);
-    drawRacer(X, Y, a, 1, c, st, q, night > 0.3f, night > 0.3f);
-    if (night > 0.3f) glow32(X, Y + 5, 3, 0x601008);
+    drawRacer(X, Y, a, 1, c, tyre, q);
   };
-  for (auto &r : RV) rival(r.rel * (r.pass - t), r.lat, r.c, r.st);
-  // The blue-violet car beside us on the grid gets away first, then is caught.
-  if (t < 8) rival(t < 3 ? 1 : t < 4.6f ? lerpf(1, 13, smooth01((t - 3) / 1.6f)) : 13 - 11 * (t - 4.6f), -4, 0x7040FF, 0xFFFFFF);
+  for (auto &r : RV) rival(r.rel * (r.pass - t), r.lat, r.c);
+  // The pink car beside us on the grid gets away first, then is caught.
+  if (t < 8) rival(t < 3 ? 1 : t < 4.6f ? lerpf(1, 13, smooth01((t - 3) / 1.6f)) : 13 - 11 * (t - 4.6f), -4, 0xFF40C0);
   // The champion in gold: leads from the lights, and holds us up in the city.
-  if (t < 6) rival(t < 3 ? 12 : 12 + 9 * sqf(t - 3), 4, 0xFFC818, 0x101010);
+  if (t < 6) rival(t < 3 ? 12 : 12 + 9 * sqf(t - 3), 4, 0xFFC800);
   else if (t > 22.4f && t < 29)
-    rival(t < 24.2f ? lerpf(30, 11.5f, smooth01((t - 22.4f) / 1.8f)) : t < 25.8f ? 11.5f : 11.5f - 14 * (t - 25.8f),
-          lerpf(-4, 4, smooth01((t - 24.6f) / 0.7f)), 0xFFC818, 0x101010);
+    rival(t < 24.2f ? lerpf(30, 13, smooth01((t - 22.4f) / 1.8f)) : t < 25.8f ? 13 : 13 - 15 * (t - 25.8f),
+          lerpf(-4, 4, smooth01((t - 24.6f) / 0.7f)), 0xFFC800);
 
   // ---- Smoke and sparks ----
   auto often = [&](float rate) { return rnd(0, 1) < rate * dt; };
@@ -3996,21 +3993,21 @@ void fxRace() {
     aaDisc(SX(p.x) * q, SY(p.s) * q, (smoke ? 0.9f + 2.2f * u : 0.7f) * q, p.c, (smoke ? 0.55f : 1.0f) * (1 - u));
   }
 
-  // ---- The player: red with a white stripe ----
+  // ---- The player: the red racer ----
   float X = SX(carX), Y = SY(carS), k = 1 + 0.4f * air;
   if (t < 3) X += 0.25f * fsin(t * 60);          // engine rumbling on the grid
-  drawRacer(X + 0.8f + 3.5f * air, Y + 0.8f + 4 * air, ang, 1, 0x081018, 0x081018, q, false, false);  // shadow
+  if (air > 0) drawRacer(X + 3.5f * air, Y + 4 * air, ang, 1, 0, 0, q, true);  // its shadow falls away in the jump
   if (nitro) {                                   // blue-white flames
     float f = 5 + 1.6f * fsin(t * 47) + fsin(t * 31), sx = sinf(ang), cy = cosf(ang);
     for (int side = -1; side <= 1; side += 2) {
-      float fx = X - sx * 4.5f + cy * 1.2f * side, fy = Y + cy * 4.5f + sx * 1.2f * side;
+      float fx = X - sx * 5.6f + cy * 1.2f * side, fy = Y + cy * 5.6f + sx * 1.2f * side;
       aaLine(fx, fy, fx - sx * f, fy + cy * f, 1.1f, 0.2f, 0xFF7010);
       aaLine(fx, fy, fx - sx * f * 0.6f, fy + cy * f * 0.6f, 0.8f, 0.2f, 0x50C0FF);
       aaLine(fx, fy, fx - sx * f * 0.25f, fy + cy * f * 0.25f, 0.6f, 0.3f, 0xFFFFFF);
     }
     glow32(X, Y + 7, 8, 0x803010);
   }
-  drawRacer(X, Y, ang, k, 0xFF1C14, 0xFFFFFF, q, night > 0.3f, t > 28.6f && t < 30);
+  drawRacer(X, Y, ang, k, 0xFF1C14, tyre, q);
   if (nitro)                                     // wind streaks
     for (int i = 0; i < 7; i++) {
       float ph = t * 1.9f + fwHash(i + 600), cyc = floorf(ph), sy = (ph - cyc) * 48 - 8, sx = fwHash(i * 13 + (int)cyc * 7 + 650) * 32;
