@@ -99,6 +99,7 @@ enum Effect {
   FX_NEWYEAR, FX_BIRTHDAY, FX_ANNIVERSARY,  // more seasonal
   FX_DRIVE,  // Sunset Drive
   FX_WAVE,   // Great Wave
+  FX_TRAIN,  // Mountain Train
   FX_COUNT
 };
 
@@ -1827,7 +1828,7 @@ bool fxHiRes(uint8_t e) {
     case FX_MOONRISE: case FX_JELLY: case FX_INK: case FX_SHOWER: case FX_TIDEPOOL: case FX_KALEIDO: case FX_GALAXY:
     case FX_BEACH: case FX_HOURGLASS: case FX_BREATHEGUIDE:
     case FX_HALLOWEEN: case FX_SNOW: case FX_HEARTS: case FX_NEWYEAR: case FX_BIRTHDAY: case FX_ANNIVERSARY:
-    case FX_DREAM: case FX_VOLCANO: case FX_ROCKET: case FX_FISH: case FX_GARDEN: case FX_DAY: case FX_DRIVE: case FX_SNOWMAN: case FX_WAVE:
+    case FX_DREAM: case FX_VOLCANO: case FX_ROCKET: case FX_FISH: case FX_GARDEN: case FX_DAY: case FX_DRIVE: case FX_SNOWMAN: case FX_WAVE: case FX_TRAIN:
       return true;
     default: return false;
   }
@@ -1903,6 +1904,7 @@ void drawEffect() {
     case FX_ANNIVERSARY: fxAnniversary(); break;
     case FX_DRIVE:     fxDrive(); break;
     case FX_WAVE:      fxGreatWave(); break;
+    case FX_TRAIN:     fxTrain(); break;
   }
   fxFresh = false;
 }

@@ -3620,120 +3620,135 @@ void fxLighthouse() {
   gammaAll();
 }
 
-// ---- Great Wave: a big wave in the old Japanese woodblock style. It rises
-// in bands of deep and pale blue, its crest curls over into white claws of
-// foam, then crashes in a burst of spray while the next wave builds behind
-// it. Little boats ride the swell, a snowy mountain sits far off, and the
-// foam washes up a peach-coloured beach. Laid out on a 32x32 grid.
-struct WaveShape { float cx, A, curl, fall; };
-// One wave's shape partway (p, 0..1) through its life.
-static WaveShape waveAt(float p) {
-  WaveShape w;
-  w.cx = lerpf(5, 17, p);
-  float rise = smooth01(p / 0.4f), drop = smooth01((p - 0.62f) / 0.3f);
-  w.A = 15.5f * rise * (1 - drop);
-  w.curl = smooth01((p - 0.22f) / 0.36f);
-  w.fall = smooth01((p - 0.6f) / 0.2f);
-  return w;
-}
-static float waveBump(const WaveShape &w, float X) {  // 0..1: gentle back, steep front
-  float d = X - w.cx;
-  if (d < 0) return d < -15 ? 0 : 0.5f + 0.5f * fcos(d / 15 * PI);
-  return d > 3.5f ? 0 : 0.5f + 0.5f * fcos(d / 3.5f * PI);
+// ---- Great Wave: a towering wave in the old Japanese woodblock style, with
+// claws of foam, rearing up and drawing back over a little boat, with a snowy
+// mountain at dusk behind. The frames are drawn ahead of time (tools/wave.py)
+// and blended into each other here, so it moves smoothly.
+#include "wavedata.h"
+void fxGreatWave() {
+  const float LOOP = 9;
+  storyStart(LOOP * 2);
+  float f = pmod(storyT / LOOP, 1) * WAVE_FRAMES;
+  int a = (int)f % WAVE_FRAMES, b = (a + 1) % WAVE_FRAMES;
+  float k = f - floorf(f);
+  const uint8_t *A = W > 16 ? WAVE32[a] : WAVE16[a], *B = W > 16 ? WAVE32[b] : WAVE16[b];
+  for (int y = 0; y < H; y++) {
+    float v = (y + 0.5f) / H;
+    uint32_t sky = v < 0.42f ? lerpColor(0x060C3C, 0x183C96, v / 0.42f) : lerpColor(0x183C96, 0xEB8C6E, clamp01((v - 0.42f) / 0.26f));
+    for (int x = 0; x < W; x++) {
+      int i = y * W + x, sh = (i & 1) * 4;
+      int ca = A[i >> 1] >> sh & 15, cb = B[i >> 1] >> sh & 15;
+      uint32_t p = ca ? WAVE_PAL[ca] : sky;
+      fb[y][x] = ca == cb ? p : lerpColor(p, cb ? WAVE_PAL[cb] : sky, k);
+    }
+  }
+  gammaAll();
 }
 
-void fxGreatWave() {
-  storyStart(40);  // it just carries on; the clock only tells autoplay when it may move on
-  const float T = 9, SEA = 22, SAND = 28.4f;
-  float tt = tsec, q = W / 32.0f, iq = 32.0f / W;
-  float P[2] = {pmod(tt / T, 1), pmod(tt / T + 0.5f, 1)};
-  WaveShape wv[2] = {waveAt(P[0]), waveAt(P[1])};
-  auto surf = [&](float X) {  // height of the sea's surface
-    float y = SEA + 0.5f * fsin(X * 0.9f - tt * 1.6f) + 0.3f * fsin(X * 1.7f + tt);
-    for (auto &w : wv) y = min(y, SEA - w.A * waveBump(w, X));
-    return y;
+// ---- Mountain Train: a red steam train crosses a stone viaduct below snowy
+// peaks, puffing steam. Each time it comes by the season has changed: spring
+// blossom, summer, an autumn sunset, then a snowy winter night with its
+// windows and lamp lit. Everything but the train and the weather stays put.
+void fxTrain() {
+  const float PASS = 8, LEN = PASS * 4;
+  static float bits[16][3];  // petals, leaves or snow: x, y, and its own speed
+  if (storyStart(LEN))
+    for (auto &p : bits) p[0] = rnd(0, 32), p[1] = rnd(0, 32), p[2] = rnd(0.5f, 1);
+  enum { SKYA, SKYB, PEAK, PSHADE, HILL, VALLEY, TREE, WATER, STONE, SSHADE, BIT, NC };
+  static const uint32_t SEASON[4][NC] = {
+    {0x3A90F0, 0xC0E8FF, 0x8090C0, 0x5C6CA0, 0x58B840, 0x2C7A30, 0xFF78B0, 0x2888D8, 0xE8D0A8, 0xA88C68, 0xFFA0C8},  // spring
+    {0x1060E8, 0x80D0FF, 0x7088B8, 0x4C6498, 0x2C9C30, 0x186020, 0x40C030, 0x1878D8, 0xF0D8A8, 0xB09068, 0x80E050},  // summer
+    {0x5A2890, 0xFF9840, 0x704878, 0x502C60, 0xC87820, 0x70401C, 0xF06010, 0x3060A8, 0xE0B088, 0x9C6850, 0xFFA020},  // autumn
+    {0x040A34, 0x203C88, 0x5068A8, 0x344888, 0xB8CCF0, 0x5870A8, 0xE8F0FF, 0x183C80, 0xA8A8C0, 0x68688C, 0xFFFFFF},  // winter
   };
-  const float wash = SAND - 0.4f;  // the shore stays put
+  // The season turns while the train is out of sight.
+  int s = min(3, (int)(storyT / PASS)), s0 = (s + 3) % 4;
+  float t = storyT - s * PASS, turn = ease(clamp01(t / 1.0f)), q = W / 32.0f, iq = 32.0f / W;
+  uint32_t C[NC];
+  for (int i = 0; i < NC; i++) C[i] = lerpColor(SEASON[s0][i], SEASON[s][i], turn);
+  float night = s == 3 ? turn : s == 0 ? 1 - turn : 0;
+  uint32_t orb = lerpColor(s == 2 || (s == 3 && turn < 0.5f) ? 0xFFC040 : 0xFFF080, 0xF0F0E0, night);
+
   for (int py = 0; py < H; py++)
     for (int px = 0; px < W; px++) {
       float X = (px + 0.5f) * iq, Y = (py + 0.5f) * iq;
-      // Sky, deep blue above, paler toward the sea, with faint stars.
-      uint32_t c = lerpColor(0x040E40, 0x24468C, clamp01(Y / 21));  // dark, so the bright wave stands out
-      if (Y < 12 && fwHash(px * 61 + py * 113 + 990) > 0.975f) c = lerpColor(c, 0xC8D8FF, 0.35f + 0.25f * fsin(tt * 2 + px));
-      // A small snowy mountain far away.
-      float mh = 21.6f - 4 * max(0.0f, 1 - fabsf(X - 25) / 5);
-      if (Y > mh) c = lerpColor(c, Y < mh + 1.1f && mh < 19.5f ? 0xF0F4FF : 0x5A72A8, clamp01((Y - mh) * q + 0.5f));
-      // The sea and the waves, in bands that follow the surface.
-      float s = surf(X), d = Y - s;
-      if (d > -0.5f) {
-        float k = d / 1.6f + 0.7f * vnoise(X * 0.25f - tt * 0.15f, Y * 0.35f);
-        float hgt = clamp01((SEA - s) / 10);  // how high the water stands here
-        uint32_t w = lerpColor(0x78D4FF, 0x2A66D0, clamp01(d / 16));
-        float fr = k - floorf(k);
-        if (fr < 0.36f) w = lerpColor(w, 0xE0F8FF, 0.85f * clamp01(1 - d / 18));  // pale streaks
-        else if (fr > 0.78f) w = lerpColor(w, 0x0C2A8A, 0.5f);                   // dark lines between them
-        if (hgt > 0.25f && vnoise(X * 0.9f - tt * 0.4f, Y * 0.9f + tt * 0.8f) > 0.68f - 0.1f * hgt)
-          w = lerpColor(w, 0xF4FAFF, 0.85f * hgt * clamp01(1 - d / 10));        // white foam on the wave's face
-        if (d < 1.8f) w = lerpColor(w, 0xFFFFFF, clamp01((1.8f - d) * 0.9f) * clamp01((SEA - s) / 2.5f));  // a bright white rim along a high crest
-        c = lerpColor(c, w, clamp01(d * q + 0.5f));
+      uint32_t c = lerpColor(C[SKYA], C[SKYB], clamp01(Y / 18));
+      if (night > 0 && Y < 11 && fwHash(px * 71 + py * 131 + 1100) > 0.95f) c = lerpColor(c, 0xFFFFFF, night * 0.7f);
+      c = lerpColor(c, orb, clamp01((2.6f - sqrtf(sqf(X - 17.5f) + sqf(Y - 4.5f))) * q + 0.5f));
+      // Snow-capped peaks, their right sides in shade.
+      static const float PK[3][3] = {{6, 13, 10}, {17, 7, 8}, {27, 12, 10}};
+      float top = 99, side = 0;
+      for (auto &p : PK) {
+        float y = 19 - p[1] * (1 - fabsf(X - p[0]) / p[2]);
+        if (y < top) top = y, side = X - p[0];
       }
-      // Foam left behind after a wave crashes.
-      for (int i = 0; i < 2; i++) {
-        float f = smooth01((P[i] - 0.62f) / 0.12f) * (1 - smooth01((P[i] - 0.82f) / 0.18f));
-        if (f > 0 && Y > SEA - 3 && Y < SAND && fabsf(X - wv[i].cx - 2) < 12) {
-          float n = vnoise(X * 0.55f + i * 9, Y * 0.9f - tt * 0.6f);
-          c = lerpColor(c, 0xF4FAFF, f * clamp01(n * 2 - 0.55f) * clamp01(1 - fabsf(X - wv[i].cx - 2) / 12));
-        }
+      if (Y > top && Y < 20) {
+        bool cap = Y < 10.5f + 0.9f * fsin(X * 2.1f);
+        c = cap ? (side > 0.5f ? 0xB8CCF0 : 0xFFFFFF) : side > 0.5f ? C[PSHADE] : C[PEAK];
       }
-      // The beach, with foam washing up and back.
-      if (Y > wash) {
-        uint32_t b = lerpColor(0xF4B890, 0xE8908A, clamp01((Y - SAND) / 4));
-        if (Y < wash + 0.9f) b = lerpColor(b, 0xF4FAFF, 0.55f + 0.3f * vnoise(X * 0.7f, tt * 0.5f));  // foam at the water's edge
-        c = lerpColor(c, b, clamp01((Y - wash) * q + 0.5f));
+      if (Y > 17 + 1.1f * fsin(X * 0.45f + 1)) c = C[HILL];
+      // The valley seen through the arches: trees and a river.
+      if (Y > 22) {
+        c = C[VALLEY];
+        float tx = pmod(X, 8) - 4;
+        if (fabsf(tx) < 1 && Y > 28) c = 0x6A4020;  // trunk
+        if (sqf(tx) + sqf(Y - 26.5f) < (W > 16 ? 4.6f : 5.5f)) c = C[TREE];
+        if (Y > 29) c = fsin(X * 0.9f - tsec * 1.6f + (int)Y * 2.2f) > 0.75f ? lerpColor(C[WATER], 0xFFFFFF, 0.45f) : C[WATER];
+      }
+      // The viaduct.
+      if (Y > 20 && Y < 30) {
+        float l = pmod(X, 8) - 4;
+        bool open = fabsf(l) < 3 && (Y > 26 || sqf(l) + sqf(Y - 26) < 9);
+        if (!open) c = l > 3 || (Y > 22 && Y < 23) ? C[SSHADE] : C[STONE];
       }
       fb[py][px] = c;
     }
-  // Little boats riding the swell.
-  for (int i = 0; i < 2; i++) {
-    float bx = pmod(tt * (0.9f + i * 0.4f) + i * 17, 44) - 6;
-    float sl = constrain((surf(bx + 1) - surf(bx - 1)) * 0.5f, -0.35f, 0.35f), by = max(surf(bx), SEA - 3.5f) - 0.3f;
-    aaLine(bx - 2.6f, by - 2.6f * sl, bx + 2.6f, by + 2.6f * sl, 0.55f, 0.55f, 0xE8C89A);
-    for (int k = -1; k <= 1; k++) aaLine(bx + k * 1.5f, by - 0.6f + k * 1.5f * sl, bx + k * 1.5f, by - 1.3f + k * 1.5f * sl, 0.3f, 0.3f, 0x24304A);
+
+  // The train, moving in whole pixels so its colours stay steady.
+  static const char *const LOCO[] = {"KKKKK....KK.", ".RWWR.GG.KK.", ".RWWRRRRRRRR", ".RRRRRRRRRRR", ".RRRRGGGGGRL", ".KKKKKKKKKKK", ".OO.OO.OO.O."};
+  static const char *const CAR[] = {"............", ".KKKKKKKKKK.", ".CCCCCCCCCC.", ".CWWCWWCWWC.", ".CGGGGGGGGC.", "KKKKKKKKKKKK", "..OO....OO.."};
+  static const char *const LOCO16[] = {"KKK.K", "RWRRR", "RRRGL", "O.OO."}, *const CAR16[] = {".KKKK", ".CWCW", ".CGGG", "KO..O"};
+  bool big = W > 16;
+  int cw = big ? 12 : 5, rows = big ? 7 : 4, deck = big ? 20 : 10, total = cw * 3;
+  auto nose = [&](float at) { return (at - 0.9f) / (PASS - 1.9f) * (W + total + 4 * q) ; };  // front of the engine
+  int front = floorf(nose(t));
+  auto ink = [&](char ch) -> uint32_t {
+    switch (ch) {
+      case 'K': return 0x302C3C;
+      case 'R': return 0xF01818;
+      case 'G': return 0xFFC030;
+      case 'C': return 0x1C8850;
+      case 'W': return lerpColor(0xC8F0FF, 0xFFD040, night);
+      case 'L': return 0xFFF8B0;
+    }
+    return 0x706C80;  // wheels
+  };
+  if (t > 0.9f)
+    for (int part = 0; part < 3; part++) {
+      const char *const *art = part ? (big ? CAR : CAR16) : (big ? LOCO : LOCO16);
+      for (int r = 0; r < rows; r++)
+        for (int i = 0; i < cw; i++)
+          if (art[r][i] != '.') setPx(front - (part + 1) * cw + i, deck - rows + r, ink(art[r][i]));
+    }
+  if (night > 0.5f && t > 0.9f) softGlow((front + 1) / (big ? 2.0f : 1.0f), (deck - (big ? 2.5f : 1.5f)) / (big ? 2.0f : 1.0f), 3.5f, 0xA08030, 1);
+  // Steam from the chimney, left hanging behind as it goes.
+  const float GAP = 0.24f, LIFE = 1.7f;
+  for (int n = max(0, (int)((t - LIFE - 0.9f) / GAP)); n * GAP + 0.9f < t; n++) {
+    float age = t - 0.9f - n * GAP, a = clamp01(age / LIFE);
+    float x = nose(n * GAP + 0.9f) - 2 * q * (big ? 1 : 0.7f), y = deck - rows - (0.5f + 5.5f * a) * q;
+    if (a < 1) aaDisc(x - age * 1.2f * q, y, (0.9f + 2.0f * a) * q, lerpColor(0xFFFFFF, 0xD0D4E0, a), 0.95f * (1 - a * a));
   }
-  // Each big wave's curling crest: a tapering spiral lip, hollow inside,
-  // edged with foam and ending in white claws, then a burst of spray.
-  for (int i = 0; i < 2; i++) {
-    const WaveShape &w = wv[i];
-    if (w.A < 4 || w.curl <= 0) continue;
-    float R = w.A * 0.3f, Cx = w.cx + 0.4f, Cy = SEA - w.A + R + w.fall * 3;
-    float amax = PI * (0.2f + 0.8f * w.curl) + w.fall * 0.5f;
-    float lx = Cx, ly = Cy - R, ex = lx, ey = ly;
-    const int N = 14;
-    for (int j = 1; j <= N; j++) {
-      float a = amax * j / N, r = R * (1 - 0.3f * a / PI), th = 2.3f * (1 - 0.72f * j / N) * (W > 16 ? 1 : 1.2f);
-      float x = Cx + r * fsin(a), y = Cy - r * fcos(a);
-      aaLine(lx, ly, x, y, th, th, lerpColor(0x2A80E0, 0x8AD4F8, (float)j / N));
-      float ox = fsin(a), oy = -fcos(a);  // outward
-      aaLine(lx + ox * th * 0.7f, ly + oy * th * 0.7f, x + ox * th * 0.65f, y + oy * th * 0.65f, th * 0.5f, th * 0.5f, 0xF4FAFF);
-      if (j >= N / 2 && (j & 1) == 0) {  // claws of foam along its outer edge, reaching forward
-        float len = (1.3f + 0.9f * fwHash(j + i * 13 + 1040)) * (W > 16 ? 1 : 1.3f), ca = a + 0.5f;
-        aaLine(x + ox * th, y + oy * th, x + ox * th + len * fsin(ca), y + oy * th - len * fcos(ca), 0.5f, 0.2f, 0xF4FAFF);
-      }
-      lx = x, ly = y, ex = x, ey = y;
+  // Petals, leaves or snow drifting down; summer has a few swallows instead.
+  if (s == 1) {
+    for (int i = 0; i < 2; i++) flyBird(pmod(tsec * 4 + i * 6, 44) - 6, 6.5f + i * 2.5f + fsin(tsec + i), 1, tsec * 11 + i, 0x101830);
+  } else {
+    int n = s == 3 ? 16 : 8;
+    for (int i = 0; i < n; i++) {
+      auto &p = bits[i];
+      p[1] += (s == 3 ? 4 : 2.6f) * p[2] * sdt(), p[0] += (0.5f + fsin(tsec * 1.2f + i)) * sdt();
+      if (p[1] > 32) p[1] = -1, p[0] = rnd(0, 32);
+      blendPx((int)(pmod(p[0], 32) * q), (int)floorf(p[1] * q), C[BIT], 0.9f * turn);
     }
-    // The claws: white fingers of foam reaching out from the lip.
-    for (int k = 0; k < 5; k++) {
-      float a = amax + 0.1f + k * 0.5f, len = (1.8f + 1.0f * fwHash(k + i * 7 + 1000)) * (W > 16 ? 1 : 1.3f);
-      aaLine(ex, ey, ex + len * fsin(a), ey - len * fcos(a), 0.6f, 0.25f, 0xF4FAFF);
-    }
-    // Spray thrown up as it crashes, falling back down.
-    float cr = clamp01((P[i] - 0.6f) / 0.22f);
-    if (cr > 0 && cr < 1)
-      for (int j = 0; j < 18; j++) {
-        float h1 = fwHash(j * 3 + i * 50 + 1010), h2 = fwHash(j * 5 + i * 50 + 1020), tau = cr * 1.6f;
-        float sx = ex + (2 + 7 * h1) * tau, sy = ey - (5 + 6 * h2) * tau + 9 * tau * tau;
-        aaDisc(sx * q, sy * q, max(0.5f, (0.5f + 0.5f * h2) * (W > 16 ? 1 : 0.7f)) * q * (W > 16 ? 1 : 2), 0xF4FAFF, 0.9f * (1 - cr));
-      }
   }
   gammaAll();
 }
