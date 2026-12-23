@@ -3776,7 +3776,7 @@ float raceDist(float t) {
 }
 // The middle of the road at s: straight at the start and the finish.
 float raceMid(float s) {
-  return (9 * fsin(s * 0.032f) + 2.5f * fsin(s * 0.07f)) * smooth01((s - 14) / 45) * smooth01((raceFin - 14 - s) / 45);
+  return (6 * fsin(s * 0.032f) + 1.2f * fsin(s * 0.07f)) * smooth01((s - 14) / 45) * smooth01((raceFin - 14 - s) / 45);
 }
 // The player's place across the road.
 float raceLat(float t) {
@@ -3790,17 +3790,15 @@ void racePuff(float x, float s, float vx, float vs, float life, uint32_t c) {
 }
 
 // A striped GT racer from above, size k. B body, H headlamp, K tyre, S stripe
-// and wing, W window. In the bends it leans: whole rows slide sideways, so the
-// stripe, windows and wheels always look the same. Only the victory spins turn
-// it fully, in 16 fixed headings made from three slides, which lose no part.
+// and wing, W window. It always points straight up the panel, even in the
+// bends, so it never changes shape. Only the victory spins turn it, in 16
+// fixed headings made by sliding rows and columns, which lose no part.
 const char *const RACE_GT[11] = {".BBSBB.", "HBBSBBH", "BBBSBBB", "KBBSBBK", "KBWWWBK", "BWWWWWB", "BBBSBBB", "BBBSBBB", "KBWWWBK", "KBBSBBK", "SSSSSSS"};
-const float RACE_LEAN = 0.3f;  // the most it leans: 3 lights from nose to tail
-inline float raceLean(float a) { return roundf(constrain(tanf(constrain(a, -1.2f, 1.2f)), -RACE_LEAN, RACE_LEAN) * 10) / 10; }
 void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t tyre, float q, bool spin = false, bool shadow = false) {
   cx = (floorf(cx * q) + 0.5f) / q, cy = (floorf(cy * q) + 0.5f) / q;  // whole pixels keep the details sharp
   const uint32_t pal[5] = {body, 0xFFFAC8, tyre, 0xFFFFFF, 0x285A96};
-  const int n = 4;
-  float r = 7.6f * k, lean = raceLean(a), ts = 0, ss = 0;
+  const int n = q == 1 && k == 1 ? 1 : 4;  // on four panels each light is one square of the drawing
+  float r = 7.6f * k, ts = 0, ss = 0;
   int quarter = 0;
   if (spin) {
     a = roundf(a / (PI / 8)) * (PI / 8);
@@ -3817,7 +3815,7 @@ void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t tyr
         if (spin) {
           col += (int)roundf(row * ts), row -= (int)roundf(col * ss), col += (int)roundf(row * ts);
           for (int i = 0; i < quarter; i++) { int was = col; col = row, row = -was; }
-        } else col += (int)roundf(row * lean);
+        }
         col += 3, row += 5;
         if (col < 0 || col > 6 || row < 0 || row > 10) continue;
         char g = RACE_GT[row][col];
@@ -3826,7 +3824,7 @@ void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t tyr
       }
       for (int i = 1; i < 5; i++)
         if (tally[i] > tally[best]) best = i;
-      float cov = clamp01(hits * 2.0f / (n * n) - 0.5f);
+      float cov = n == 1 ? hits : clamp01(hits * 2.0f / (n * n) - 0.5f);
       if (cov > 0) blendPx(x, y, shadow ? 0x08080C : pal[best], shadow ? cov * 0.7f : cov);
     }
 }
@@ -3912,11 +3910,10 @@ void fxRace() {
   }
 
   // ---- Tyre marks ----
-  float lat = raceLat(t), slope = (raceMid(d + 1) - raceMid(d - 1)) * 0.5f;
+  float lat = raceLat(t);
   float vlat = (raceLat(t + 0.04f) - raceLat(t - 0.04f)) / 0.08f;
-  float ang = atanf(slope) + (v > 4 ? 1.0f * vlat / v : 0), carX = raceMid(d) + lat, carS = d;
+  float ang = 0, carX = raceMid(d) + lat, carS = d;
   bool donut = t > 29.9f && t < 32.6f;
-  if (t < 29.9f) ang = atanf(raceLean(ang));   // flames and tyre marks follow the lean
   if (t > 29.9f) {                               // three victory spins
     float g = smooth01((t - 29.9f) / 2.7f) * 6 * PI;
     ang += g, carX += 3 * (1 - cosf(g)) * 0.5f * (g < 6 * PI ? 1 : 0), carS += 2.5f * sinf(g);
@@ -3981,8 +3978,8 @@ void fxRace() {
   auto rival = [&](float off, float rl, uint32_t c) {
     float s = d + off, Y = SY(s);
     if (Y < -7 || Y > 39) return;
-    float X = SX(raceMid(s) + rl * 1.12f), a = atanf((raceMid(s + 1) - raceMid(s - 1)) * 0.5f);
-    drawRacer(X, Y, a, 1, c, tyre, q);
+    float X = SX(raceMid(s) + rl * 1.12f);
+    drawRacer(X, Y, 0, 1, c, tyre, q);
   };
   for (auto &r : RV) rival(r.rel * (r.pass - t), r.lat, r.c);
   // The pink car beside us on the grid gets away first, then is caught.
