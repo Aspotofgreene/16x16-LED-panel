@@ -3789,21 +3789,36 @@ void racePuff(float x, float s, float vx, float vs, float life, uint32_t c) {
   racePuffs[racePuffN++ % 30] = {x, s, vx, vs, 0, life, c};
 }
 
-// A striped GT racer from above, nose along angle a (0 = up the panel), size k.
-// B body, H headlamp, K tyre, S stripe and wing, W window. Each pixel takes the one
-// colour that covers most of it, so the car stays crisp when it turns.
+// A striped GT racer from above, size k. B body, H headlamp, K tyre, S stripe
+// and wing, W window. In the bends it leans: whole rows slide sideways, so the
+// stripe, windows and wheels always look the same. Only the victory spins turn
+// it fully, in 16 fixed headings made from three slides, which lose no part.
 const char *const RACE_GT[11] = {".BBSBB.", "HBBSBBH", "BBBSBBB", "KBBSBBK", "KBWWWBK", "BWWWWWB", "BBBSBBB", "BBBSBBB", "KBWWWBK", "KBBSBBK", "SSSSSSS"};
-void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t tyre, float q, bool shadow = false) {
+const float RACE_LEAN = 0.3f;  // the most it leans: 3 lights from nose to tail
+inline float raceLean(float a) { return roundf(constrain(tanf(constrain(a, -1.2f, 1.2f)), -RACE_LEAN, RACE_LEAN) * 10) / 10; }
+void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t tyre, float q, bool spin = false, bool shadow = false) {
   cx = (floorf(cx * q) + 0.5f) / q, cy = (floorf(cy * q) + 0.5f) / q;  // whole pixels keep the details sharp
   const uint32_t pal[5] = {body, 0xFFFAC8, tyre, 0xFFFFFF, 0x285A96};
   const int n = 4;
-  float ca = cosf(a), sa = sinf(a), r = 6.6f * k;
+  float r = 7.6f * k, lean = raceLean(a), ts = 0, ss = 0;
+  int quarter = 0;
+  if (spin) {
+    a = roundf(a / (PI / 8)) * (PI / 8);
+    quarter = (int)roundf(a / (PI / 2));
+    float rest = a - quarter * (PI / 2);
+    ts = tanf(rest / 2), ss = sinf(rest), quarter &= 3;
+  }
   for (int y = max(0, (int)floorf((cy - r) * q)); y <= min(H - 1, (int)ceilf((cy + r) * q)); y++)
     for (int x = max(0, (int)floorf((cx - r) * q)); x <= min(W - 1, (int)ceilf((cx + r) * q)); x++) {
       int tally[5] = {0}, hits = 0, best = 0;
       for (int j = 0; j < n * n; j++) {
         float X = ((x + (j % n + 0.5f) / n) / q - cx) / k, Y = ((y + (j / n + 0.5f) / n) / q - cy) / k;
-        int col = (int)floorf(X * ca + Y * sa + 3.5f), row = (int)floorf(5.5f - (X * sa - Y * ca));
+        int col = (int)floorf(X + 0.5f), row = (int)floorf(Y + 0.5f);  // from the middle of the car
+        if (spin) {
+          col += (int)roundf(row * ts), row -= (int)roundf(col * ss), col += (int)roundf(row * ts);
+          for (int i = 0; i < quarter; i++) { int was = col; col = row, row = -was; }
+        } else col += (int)roundf(row * lean);
+        col += 3, row += 5;
         if (col < 0 || col > 6 || row < 0 || row > 10) continue;
         char g = RACE_GT[row][col];
         if (g == '.') continue;
@@ -3901,6 +3916,7 @@ void fxRace() {
   float vlat = (raceLat(t + 0.04f) - raceLat(t - 0.04f)) / 0.08f;
   float ang = atanf(slope) + (v > 4 ? 1.0f * vlat / v : 0), carX = raceMid(d) + lat, carS = d;
   bool donut = t > 29.9f && t < 32.6f;
+  if (t < 29.9f) ang = atanf(raceLean(ang));   // flames and tyre marks follow the lean
   if (t > 29.9f) {                               // three victory spins
     float g = smooth01((t - 29.9f) / 2.7f) * 6 * PI;
     ang += g, carX += 3 * (1 - cosf(g)) * 0.5f * (g < 6 * PI ? 1 : 0), carS += 2.5f * sinf(g);
@@ -3996,7 +4012,7 @@ void fxRace() {
   // ---- The player: the red car ----
   float X = SX(carX), Y = SY(carS), k = 1 + 0.4f * air;
   if (t < 3) X += 0.25f * fsin(t * 60);          // engine rumbling on the grid
-  if (air > 0) drawRacer(X + 3.5f * air, Y + 4 * air, ang, 1, 0, 0, q, true);  // its shadow falls away in the jump
+  if (air > 0) drawRacer(X + 3.5f * air, Y + 4 * air, ang, 1, 0, 0, q, false, true);  // its shadow falls away in the jump
   if (nitro) {                                   // blue-white flames
     float f = 5 + 1.6f * fsin(t * 47) + fsin(t * 31), sx = sinf(ang), cy = cosf(ang);
     for (int side = -1; side <= 1; side += 2) {
@@ -4007,7 +4023,7 @@ void fxRace() {
     }
     glow32(X, Y + 7, 8, 0x803010);
   }
-  drawRacer(X, Y, ang, k, 0xFF1C14, tyre, q);
+  drawRacer(X, Y, ang, k, 0xFF1C14, tyre, q, t > 29.9f);
   if (nitro)                                     // wind streaks
     for (int i = 0; i < 7; i++) {
       float ph = t * 1.9f + fwHash(i + 600), cyc = floorf(ph), sy = (ph - cyc) * 48 - 8, sx = fwHash(i * 13 + (int)cyc * 7 + 650) * 32;
