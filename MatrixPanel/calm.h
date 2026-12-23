@@ -3782,20 +3782,20 @@ float raceMid(float s) {
 float raceLat(float t) {
   static const float K[][3] = {{7.3f, 8, -4}, {10.4f, 11.1f, 4}, {16.4f, 17.4f, 0}, {20, 20.8f, -4}, {23.6f, 24.4f, 4}, {24.7f, 25.3f, -4}, {28.9f, 29.8f, 0}};
   float x = 4;
-  for (auto &k : K) x = lerpf(x, k[2], smooth01((t - k[0]) / (k[1] - k[0])));
-  return x;
+  for (auto &k : K) x = lerpf(x, k[2], smooth01((t - k[0]) / (k[1] - k[0])));  // -4 and 4 are the lanes
+  return x * 1.12f;
 }
 void racePuff(float x, float s, float vx, float vs, float life, uint32_t c) {
   racePuffs[racePuffN++ % 30] = {x, s, vx, vs, 0, life, c};
 }
 
-// A formula racer from above, nose along angle a (0 = up the panel), size k.
-// B body, L light body, K tyre, S helmet, W visor. Each pixel takes the one
+// A striped GT racer from above, nose along angle a (0 = up the panel), size k.
+// B body, H headlamp, K tyre, S stripe and wing, W window. Each pixel takes the one
 // colour that covers most of it, so the car stays crisp when it turns.
-const char *const RACE_FORMULA[11] = {"BBBBBBB", "...B...", "KK.B.KK", "KKBBBKK", "..BSB..", ".BBWBB.", ".BBSBB.", ".BBBBB.", "KKBBBKK", "KK.B.KK", ".LLLLL."};
+const char *const RACE_GT[11] = {".BBSBB.", "HBBSBBH", "BBBSBBB", "KBBSBBK", "KBWWWBK", "BWWWWWB", "BBBSBBB", "BBBSBBB", "KBWWWBK", "KBBSBBK", "SSSSSSS"};
 void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t tyre, float q, bool shadow = false) {
   cx = (floorf(cx * q) + 0.5f) / q, cy = (floorf(cy * q) + 0.5f) / q;  // whole pixels keep the details sharp
-  const uint32_t pal[5] = {body, lerpColor(body, 0xFFFFFF, 0.45f), tyre, 0xFFFFFF, 0x285A96};
+  const uint32_t pal[5] = {body, 0xFFFAC8, tyre, 0xFFFFFF, 0x285A96};
   const int n = 4;
   float ca = cosf(a), sa = sinf(a), r = 6.6f * k;
   for (int y = max(0, (int)floorf((cy - r) * q)); y <= min(H - 1, (int)ceilf((cy + r) * q)); y++)
@@ -3805,9 +3805,9 @@ void drawRacer(float cx, float cy, float a, float k, uint32_t body, uint32_t tyr
         float X = ((x + (j % n + 0.5f) / n) / q - cx) / k, Y = ((y + (j / n + 0.5f) / n) / q - cy) / k;
         int col = (int)floorf(X * ca + Y * sa + 3.5f), row = (int)floorf(5.5f - (X * sa - Y * ca));
         if (col < 0 || col > 6 || row < 0 || row > 10) continue;
-        char g = RACE_FORMULA[row][col];
+        char g = RACE_GT[row][col];
         if (g == '.') continue;
-        tally[g == 'B' ? 0 : g == 'L' ? 1 : g == 'K' ? 2 : g == 'S' ? 3 : 4]++, hits++;
+        tally[g == 'B' ? 0 : g == 'H' ? 1 : g == 'K' ? 2 : g == 'S' ? 3 : 4]++, hits++;
       }
       for (int i = 1; i < 5; i++)
         if (tally[i] > tally[best]) best = i;
@@ -3960,12 +3960,12 @@ void fxRace() {
 
   // ---- The rivals ----
   struct Rival { float pass, rel, lat; uint32_t c; };
-  static const Rival RV[] = {{9.4f, 9, 4, 0x00C8FF}, {12.2f, 9, -4, 0xF0F0F0}, {14.2f, 20, -4, 0x20F040}, {21.8f, 9, 4, 0xFF7000}};
+  static const Rival RV[] = {{9.4f, 9, 4, 0x00C8FF}, {12.2f, 9, -4, 0xA040FF}, {14.2f, 20, -4, 0x20F040}, {21.8f, 9, 4, 0xFF7000}};
   uint32_t tyre = lerpColor(0x121218, 0x62627E, night);  // lighter at night, to show on the dark road
   auto rival = [&](float off, float rl, uint32_t c) {
     float s = d + off, Y = SY(s);
     if (Y < -7 || Y > 39) return;
-    float X = SX(raceMid(s) + rl), a = atanf((raceMid(s + 1) - raceMid(s - 1)) * 0.5f);
+    float X = SX(raceMid(s) + rl * 1.12f), a = atanf((raceMid(s + 1) - raceMid(s - 1)) * 0.5f);
     drawRacer(X, Y, a, 1, c, tyre, q);
   };
   for (auto &r : RV) rival(r.rel * (r.pass - t), r.lat, r.c);
@@ -3993,7 +3993,7 @@ void fxRace() {
     aaDisc(SX(p.x) * q, SY(p.s) * q, (smoke ? 0.9f + 2.2f * u : 0.7f) * q, p.c, (smoke ? 0.55f : 1.0f) * (1 - u));
   }
 
-  // ---- The player: the red racer ----
+  // ---- The player: the red car ----
   float X = SX(carX), Y = SY(carS), k = 1 + 0.4f * air;
   if (t < 3) X += 0.25f * fsin(t * 60);          // engine rumbling on the grid
   if (air > 0) drawRacer(X + 3.5f * air, Y + 4 * air, ang, 1, 0, 0, q, true);  // its shadow falls away in the jump
