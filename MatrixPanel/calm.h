@@ -4069,3 +4069,187 @@ void fxRace() {
   gammaAll();
   storyFade(RACE_LEN);
 }
+
+// ---- Moon Dragon: a jade and gold dragon chases a pearl across the night,
+// tries its fire on it, then curls into an S and breathes the pearl alight:
+// it grows into the full moon, and lanterns rise. Lengths in 32nds.
+const float DRG_LEN = 36, DRG_BODY = 50;
+const char *const DRG_SHUT[11] = {"..YY..YY.....", "...YY..YY....", ".RR.YGGYGG...", "RRRRGGGGGG...", ".RRGGGWKGGLL.", "RRRGGGWWGGGLL",
+                                  ".RRGGGGGGGGGN", "RRRGGGGTRTRT.", ".RRGGGLLLLL..", "RR..GGGLLL...", "............."};
+const char *const DRG_OPEN[11] = {"..YY..YY.....", "...YY..YY....", ".RR.YGGYGG...", "RRRRGGGGGGLL.", ".RRGGGWKGGGLL", "RRRGGGWWGGGGN",
+                                  ".RRGGGGRTRTRT", "RRRGGGRRRR...", ".RRGGGRRTRT..", "RR.GGGGLLLLL.", ".....GGLLL..."};
+// The head keeps one upright shape and only ever mirrors left or right.
+void dragonHead(float cx, float cy, bool left, bool open, float q) {
+  cx = (floorf(cx * q) + 0.5f) / q, cy = (floorf(cy * q) + 0.5f) / q;
+  static const char KEY[] = "GLYRWKTN";
+  static const uint32_t PAL[8] = {0x18D878, 0x90FFB0, 0xFFC820, 0xFF3C10, 0xFFFFFF, 0x080810, 0xFFFFFF, 0x0A6038};
+  int n = q == 1 ? 1 : 4;
+  for (int y = max(0, (int)((cy - 7) * q)); y <= min(H - 1, (int)((cy + 7) * q)); y++)
+    for (int x = max(0, (int)((cx - 8) * q)); x <= min(W - 1, (int)((cx + 8) * q)); x++) {
+      int tally[8] = {0}, hits = 0, best = 0;
+      for (int j = 0; j < n * n; j++) {
+        int col = (int)floorf((x + (j % n + 0.5f) / n) / q - cx + 0.5f), row = (int)floorf((y + (j / n + 0.5f) / n) / q - cy + 0.5f) + 5;
+        col = (left ? -col : col) + 6;
+        if (col < 0 || col > 12 || row < 0 || row > 10) continue;
+        const char *k = strchr(KEY, (open ? DRG_OPEN : DRG_SHUT)[row][col]);
+        if (k && *k) tally[k - KEY]++, hits++;
+      }
+      for (int i = 1; i < 8; i++)
+        if (tally[i] > tally[best]) best = i;
+      float cov = n == 1 ? hits : clamp01(hits * 2.0f / (n * n) - 0.5f);
+      if (cov > 0) blendPx(x, y, PAL[best], cov);
+    }
+}
+
+void fxDragon() {
+  static float trackX[161], trackY[161], trackS[161];  // the S it curls into, by distance
+  if (storyStart(DRG_LEN)) {
+    float px = 0, py = 0;
+    for (int i = 0; i <= 160; i++) {
+      float a = PI * (0.5f + 1.95f * i / 160), x = 15 - 11 * fcos(a), y = 28 - 8.6f * (a / PI - 0.5f);
+      trackS[i] = i ? trackS[i - 1] + sqrtf(sqf(x - px) + sqf(y - py)) : 0;
+      trackX[i] = px = x, trackY[i] = py = y;
+    }
+  }
+  float q = W / 32.0f, t = storyT, end = trackS[160];
+  int pass = t < 8 ? 0 : t < 16 ? 1 : 2;
+  bool left = pass == 1;
+  // How far the head has flown along its path this time.
+  float flown = pass == 0 ? t * 11.5f - 6 : pass == 1 ? (t - 8) * 11.5f - 6 : 0;
+  if (pass == 2) {                               // flies in, then slows into the S
+    float u = clamp01((t - 16) / 7);
+    flown = lerpf(-24, end, 1 - sqf(1 - u) * (1 - u * 0.4f));
+  }
+  auto at = [&](float s, float &x, float &y) {
+    if (pass < 2) {
+      x = left ? 38 - s : s - 6;
+      y = (left ? 17 : 15) + 5 * fsin(s * 0.17f + pass);
+    } else if (s <= 0) x = 15 + s, y = 28;
+    else {
+      int lo = 0, hi = 160;
+      while (hi - lo > 1) { int m = (lo + hi) / 2; (trackS[m] < s ? lo : hi) = m; }
+      float f = clamp01((s - trackS[lo]) / (trackS[hi] - trackS[lo]));
+      x = lerpf(trackX[lo], trackX[hi], f), y = lerpf(trackY[lo], trackY[hi], f);
+    }
+    y += 0.7f * fsin(s * 0.3f - t * 3.2f);       // always gently rippling
+  };
+  float hx, hy, bx, by;
+  at(flown, hx, hy), at(flown - 2, bx, by);
+  static bool faceLeft;
+  if (pass < 2) faceLeft = left;
+  else if (fabsf(hx - bx) > 0.7f) faceLeft = hx < bx;
+  float dir = faceLeft ? -1 : 1, cx = hx + dir * 3, cy = hy - 0.5f;  // middle of the head
+  bool fire = (t > 8.9f && t < 11.2f) || (t > 23.6f && t < 26.4f);
+  float moon = smooth01((t - 25) / 3.5f), glow = fire ? 0.8f + 0.2f * fsin(t * 23) : 0;
+
+  // ---- The sky, stars and far mountains ----
+  for (int y = 0; y < H; y++) {
+    float Y = (y + 0.5f) / q, k = Y / 32;
+    uint32_t sky = lerpColor(lerpColor(0x0C0E30, 0x38205C, k), lerpColor(0x182458, 0x5C4888, k), moon);
+    for (int x = 0; x < W; x++) {
+      float X = (x + 0.5f) / q;
+      float far = 25.5f - 2.6f * fsin(X * 0.33f + 1) - 1.4f * fsin(X * 0.71f), near = 29 - 1.8f * fsin(X * 0.27f + 4) - 0.8f * fsin(X * 0.9f);
+      fb[y][x] = Y > near ? lerpColor(0x100A24, 0x1C1840, moon) : Y > far ? lerpColor(0x221844, 0x363068, moon) : sky;
+    }
+  }
+  for (int i = 0; i < 26; i++) {
+    float sy = fwHash(i + 940) * 21;
+    blendPx(fwHash(i + 900) * W, sy * q, 0xE8E8FF, (0.45f + 0.4f * fsin(t * (1 + fwHash(i)) + i * 2)) * (1 - 0.5f * moon));
+  }
+
+  // ---- The pearl: always just ahead, until it becomes the moon ----
+  float px, py;
+  if (pass < 2) at(flown + 17, px, py), py += 1.5f * fsin(t * 2.1f);
+  else {
+    float in = smooth01((t - 19.5f) / 2);
+    px = 28, py = lerpf(-6, 9.5f, in) + (1 - moon) * 0.8f * fsin(t * 2.4f);
+  }
+  float mx = lerpf(px, 24, moon), my = lerpf(py, 8.5f, moon), mr = lerpf(1.9f, 7, moon);
+  float heat = t > 23.6f ? smooth01((t - 23.6f) / 1.2f) : 0;
+  glow32(mx, my, lerpf(6, 15, moon), lerpColor(0x2050B0, 0x806030, heat), 0.9f);
+  aaDisc(mx * q, my * q, mr * q, lerpColor(0x90D8FF, 0xFFF0B8, heat));
+  if (moon < 0.3f) aaDisc((mx - 0.5f) * q, (my - 0.5f) * q, 0.8f * q, 0xFFFFFF);
+  else {                                         // its craters appear
+    static const float CR[4][3] = {{-2.6f, -2.2f, 1.5f}, {2.4f, -3, 1.1f}, {3.2f, 1.6f, 1.6f}, {-0.6f, 3.6f, 1.2f}};
+    for (auto &c : CR) aaDisc((mx + c[0] * mr / 7) * q, (my + c[1] * mr / 7) * q, c[2] * mr / 7 * q, 0xE8C880, (moon - 0.3f) * 1.2f);
+  }
+
+  // ---- Drifting clouds behind it ----
+  for (int i = 0; i < 3; i++) {
+    float x = pmod(i * 17 + t * (0.9f + 0.3f * i), 48) - 8, y = 20.5f + 2.2f * i;
+    puffCloud(x * q, y * q, (1.1f + 0.15f * i) * q, lerpColor(0x5A4888, 0x9890C8, moon), lerpColor(0x382C60, 0x5C5490, moon), 0.75f);
+  }
+
+  // ---- Lanterns rising at the end, each with a warm glow ----
+  for (int i = 0; i < 7; i++) {
+    float lt = t - 27 - i * 0.55f;
+    if (lt < 0) continue;
+    float x = 3 + pmod(i * 11.3f, 27) + 1.2f * fsin(t * 0.9f + i * 2), y = 34 - lt * (3.4f + 0.5f * (i % 3));
+    glow32(x, y, 4, 0x602808);
+    aaLine(x, y - 0.5f, x, y + 0.7f, 1.3f, 1.1f, 0xFF7818);
+    aaDisc(x * q, (y + 0.6f) * q, 0.7f * q, 0xFFE890);
+  }
+
+  // ---- The body, tail first: jade scales, gold belly, red fins ----
+  float shine = pmod(t * 22, 90);                // a gleam running down the scales
+  for (int i = (int)(DRG_BODY / 0.8f); i >= 0; i--) {
+    float s = i * 0.8f, x, y, ax, ay;
+    at(flown - s, x, y), at(flown - s - 1, ax, ay);
+    if (x < -5 || x > 37 || y > 37) continue;
+    float dx = x - ax, dy = y - ay, L = sqrtf(dx * dx + dy * dy) + 1e-4f;
+    dx /= L, dy /= L;
+    float ux = dy * dx, uy = -1 + dy * dy;       // "up", square to the body; none where it climbs
+    float k = s / DRG_BODY, r = 2.7f * (1 - k * k * 0.75f) * (s < 5 ? 0.86f + 0.028f * s : 1);
+    if (i % 4 == 0 && i > 4) aaDisc((x + ux * (r + 0.6f)) * q, (y + uy * (r + 0.6f)) * q, 1.4f * (1 - k * 0.5f) * q, 0xFF3C10);  // fins
+    bool band = (i / 2) & 1;
+    uint32_t scale = band ? 0x18D878 : 0x0EA860;
+    float g = clamp01(1 - fabsf(s - shine) / 4);
+    scale = lerpColor(scale, 0xE8FFB0, g * 0.8f);
+    aaDisc(x * q, y * q, r * q, scale);
+    aaDisc((x - ux * r * 0.62f) * q, (y - uy * r * 0.62f) * q, r * 0.52f * q, 0xFFD030);  // belly
+    if (i == 14 || i == 36) {                    // legs with golden claws, paddling
+      float sw = 1.3f * fsin(t * 4 + i), fx = x - dx * 1.6f + sw, fy = y + r + 2.4f;
+      aaLine(x, y + r * 0.5f, fx, fy, 1.0f, 0.7f, 0x0EA860);
+      for (int c = -1; c <= 1; c++) aaLine(fx, fy, fx + c * 1.1f, fy + 1.1f, 0.4f, 0.3f, 0xFFC820);
+    }
+  }
+  {                                              // the tail's red plume
+    float x, y, ax, ay;
+    at(flown - DRG_BODY, x, y), at(flown - DRG_BODY - 4, ax, ay);
+    for (int c = -1; c <= 1; c++) aaLine(x, y, ax, ay + c * 1.8f, 0.9f, 0.3f, 0xFF3C10);
+  }
+  dragonHead(cx, cy, faceLeft, fire, q);
+  if (q > 0.6f)                                  // long golden whiskers, streaming back
+    for (int j = 0; j < 2; j++) {
+      float wx = cx + dir * 5, wy = cy + (j ? 2.5f : 0.5f);
+      for (int i = 0; i < 6; i++) {
+        float nx2 = wx - dir * 1.3f, ny2 = cy + (j ? 2.5f + 0.75f * (i + 1) : 0.5f - 0.2f * i) + 0.7f * fsin(t * 6 - i * 0.9f + j);
+        if (j) aaLine(wx, wy, nx2, ny2, 0.3f, 0.3f, 0xFFD848);
+        wx = nx2, wy = ny2;
+      }
+    }
+
+  // ---- Fire: hot white at the mouth, then gold, orange and red ----
+  float since = t - (t < 20 ? 8.9f : 23.6f), left2 = (t < 20 ? 11.2f : 26.4f) - t;
+  if (since > 0 && left2 > -0.6f) {
+    float mxh = cx + dir * 6.5f, myh = cy + 1.5f;
+    glow32(mxh + dir * 5, myh, 10, 0x702808, max(glow, clamp01(1 + left2 * 1.6f) * 0.5f));
+    for (int i = 0; i < 30; i++) {
+      float ph = t * 1.8f + i / 30.0f, u = ph - floorf(ph), born = u / 1.8f;
+      if (born > since || left2 + born < 0) continue;
+      float sp = (fwHash(i * 7 + (int)floorf(ph) * 13 + 400) - 0.5f) * 2, x = mxh + dir * u * 15, y = myh + sp * (0.4f + 4 * u) - 1.5f * u * u;
+      uint32_t c = u < 0.2f ? lerpColor(0xFFFFE0, 0xFFE040, u * 5) : u < 0.55f ? lerpColor(0xFFE040, 0xFF7010, (u - 0.2f) / 0.35f) : lerpColor(0xFF7010, 0xB01808, (u - 0.55f) / 0.45f);
+      aaDisc(x * q, y * q, (0.9f + 1.7f * u) * q, c, 0.9f * (1 - u * u));
+    }
+  }
+  // Golden sparks as the pearl catches light.
+  if (t > 25 && t < 28.5f)
+    for (int i = 0; i < 26; i++) {
+      float u = (t - 25 - 0.8f * fwHash(i + 70)) / 2.2f;
+      if (u < 0 || u > 1) continue;
+      float a = fwHash(i + 30) * 6.283f, d = (5 + 16 * fwHash(i + 50)) * (1 - sqf(1 - u));
+      aaDisc((mx + fcos(a) * d) * q, (my + fsin(a) * d + 5 * u * u) * q, 0.65f * q, i % 3 ? 0xFFD040 : 0xFFFFE0, 1 - u);
+    }
+  gammaAll();
+  storyFade(DRG_LEN);
+}
