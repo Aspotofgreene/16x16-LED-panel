@@ -757,7 +757,9 @@ void fxSnowman() {
 const char *const COW[] = {"......K.", "WWKWWWWW", "WKKWWWWP", "WWWWKW..", "W.W..W.W"};
 const char *const QUESTION[] = {"XX.", "..X", ".X.", "...", ".X."};
 
+void fxUfo32();  // the full-detail version, in calm.h
 void fxUfo() {
+  if (W == 32) return fxUfo32();
   const float LEN = 22;
   storyStart(LEN);
   float t = storyT;

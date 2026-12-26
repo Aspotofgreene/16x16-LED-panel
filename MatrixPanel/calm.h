@@ -4253,3 +4253,209 @@ void fxDragon() {
   gammaAll();
   storyFade(DRG_LEN);
 }
+
+// ---- UFO at full 32x32 detail: a saucer lifts a grazing cow aboard, brings
+// it back in a space helmet, and the cow jumps over the moon. (One panel
+// keeps the small version in stories.h.) Sprites only move by whole pixels.
+const float UFO_LEN = 32;
+const char *const COW_BODY[9] = {"..WWBBWWWWWW", "TWWBBBBWWWWW", "TWBBBBBWWBWW", "TWWBBBWWBBBW", "T.WWWWWWWBBW", "..WWWPPWWWWS", "..WS.PP..WS.", "..WS.....WS.", "..HH.....HH."};
+const char *const COW_BODY2[9] = {"..WWBBWWWWWW", "TWWBBBBWWWWW", "TWBBBBBWWBWW", "TWWBBBWWBBBW", "T.WWWWWWWBBW", "..WWWPPWWWWS", ".WS..PP...WS", ".WS.......WS", ".HH.......HH"};  // legs paddling
+const char *const COW_HEAD[7] = {".Y...Y.", "BWWWWWB", ".WKWKW.", ".WWWWW.", ".PPPPP.", ".PNPNP.", "..PPP.."};
+const char *const COW_FAR[5] = {".....Y.", "T.WWWWK", ".WBBWWP", ".WWBW..", "W.W.W.W"};
+const char *const COW_FACE[5] = {"Y...Y", "WWWWW", "WKWKW", "PPPPP", ".PPP."};
+const char *const ALIEN[5] = {".GGG.", "GGGGG", "GKGKG", "GKGKG", ".GGG."};
+const char *const SAUCER[12] = {
+  ".........ccccccc.........",
+  ".......cc.......cc.......",
+  "......c...........c......",
+  "......c...........c......",
+  "......c...........c......",
+  "......c...........c......",
+  ".....LLLLLLLLLLLLLLL.....",
+  "..LLLLLLLLLLLLLLLLLLLLL..",
+  "MMMMMMMMMMMMMMMMMMMMMMMMM",
+  "MMMMMMMMMMMMMMMMMMMMMMMMM",
+  "..DDDDDDDDDDDDDDDDDDDDD..",
+  "......DDDDeeeeeDDDD......"};
+const char *const SAUCER_FAR[4] = {"...ccc...", ".LLLLLLL.", "MoMoMoMoM", "..DDDDD.."};
+
+void ufoArt(const char *const *art, int rows, int x, int y, int clipY = -99) {
+  static const char KEY[] = "WSBTPNKYHGcLMDe";
+  static const uint32_t PAL[] = {0xFFFFFF, 0xB8B8D8, 0x9A4818, 0xE8D8C8, 0xFF90A8, 0xB03058, 0x180818, 0xFFD070, 0x684030, 0x50F040,
+                                 0xA0F0FF, 0xE0E4FF, 0x98A0D8, 0x5058A0, 0xB0FFE0};
+  for (int r = 0; r < rows; r++)
+    for (int c = 0; art[r][c]; c++) {
+      const char *k = strchr(KEY, art[r][c]);
+      if (k && y + r >= clipY) blendPx(x + c, y + r, PAL[k - KEY], 1);
+    }
+}
+
+void fxUfo32() {
+  static uint8_t starX[24], starY[24];
+  if (storyStart(UFO_LEN))
+    for (int i = 0; i < 24; i++) starX[i] = fwHash(i + 1300) * 32, starY[i] = fwHash(i + 1340) * 17;
+  float t = storyT;
+  const int GROUND = 25;
+
+  // ---- Night sky, stars, a big moon drifting to the middle, hills ----
+  float mx = lerpf(4, 16, clamp01(t / 23)), my = 11;
+  for (int y = 0; y < H; y++) {
+    uint32_t sky = lerpColor(0x101048, 0x5838A0, clamp01(y / 22.0f));
+    for (int x = 0; x < W; x++) {
+      float hill = 21.5f - 2.2f * fsin(x * 0.24f + 0.6f) - 0.8f * fsin(x * 0.61f);
+      uint32_t c = y >= hill ? lerpColor(0x1C4468, 0x183858, (y - hill) / 5) : sky;
+      if (y >= GROUND) {
+        c = lerpColor(0x38B048, 0x187030, (y - GROUND) / 7.0f);
+        float h = fwHash(x * 7 + y * 53 + 1400);
+        if (y == GROUND && (x * 5) % 7 < 3) c = 0x60D860;
+        else if (h > 0.86f) c = 0x50C858;
+        else if (h < 0.05f) c = 0xFFF090;          // little flowers
+      }
+      fb[y][x] = c;
+    }
+  }
+  for (int i = 0; i < 24; i++) blendPx(starX[i], starY[i], 0xF0F0FF, 0.5f + 0.4f * fsin(t * (1 + fwHash(i)) + i * 2));
+  glow32(mx, my, 10, 0x504830, 0.8f);
+  aaDisc(mx, my, 5, 0xFFF0B0);
+  aaDisc(mx - 1.8f, my - 1.4f, 1.2f, 0xE0C880), aaDisc(mx + 1.8f, my + 0.6f, 1.4f, 0xE0C880), aaDisc(mx - 1, my + 2.6f, 0.9f, 0xE0C880);
+  for (int x = 0; x < 32; x++)                     // the hills hide a low moon
+    for (int y = 20; y < GROUND; y++)
+      if (y >= 21.5f - 2.2f * fsin(x * 0.24f + 0.6f) - 0.8f * fsin(x * 0.61f)) fb[y][x] = 0x1C4060;
+
+  // ---- The barn, with a warm window, and a fence ----
+  for (int y = 15; y < 27; y++)
+    for (int x = 24; x < 32; x++) {
+      int roof = 19 - min(x - 23, 32 - x);         // a peaked roof
+      if (y < roof) continue;
+      uint32_t c = y <= roof + 1 ? 0xE8E0F0 : x % 2 ? 0xD83020 : 0xB82418;
+      if (y >= 22 && x >= 26 && x <= 29) c = x == 26 || x == 29 || y == 22 ? 0xF0E8F0 : 0x701410;
+      if (y >= 18 && y <= 19 && x >= 27 && x <= 28) c = 0xFFD850;
+      fb[y][x] = c;
+    }
+  for (int x = 0; x < 6; x++) {
+    fb[23][x] = 0xC8A078;
+    if (x % 3 == 1) for (int y = 22; y < 27; y++) fb[y][x] = 0xE0B888;
+  }
+
+  // ---- Where everything is ----
+  bool aboard = t > 13 && t < 16;
+  int ux = 2, uy = 1 + (fsin(t * 2) > 0 ? 1 : 0);
+  if (t < 7) { float u = clamp01((t - 5) / 1.8f); ux = roundf(lerpf(38, 2, 1 - sqf(1 - u))); }
+  if (aboard) ux += (int)(t * 14) % 2;             // rocking while the cow is aboard
+  if (t > 21.6f) { float u = (t - 21.6f) / 1.1f; ux = roundf(2 - 3 * fsin(min(u * 2, 1.0f) * PI) + 44 * u * u), uy -= (int)(6 * u * u); }
+  bool here = t > 5 && t < 22.8f;
+  float beam = clamp01((t - 7.6f) / 0.5f) * clamp01((13 - t) / 0.4f) + clamp01((t - 16) / 0.4f) * clamp01((20.6f - t) / 0.5f);
+  int cowX = 6, cowY = 18;                         // top left of its body
+  if (t > 9) cowY = roundf(lerpf(18, 0, smooth01((t - 9) / 4)));
+  if (t > 16) cowY = roundf(lerpf(0, 18, smooth01((t - 16) / 4)));
+  bool space = t > 16, floating = (t > 9.3f && t < 13) || (t > 16 && t < 19.6f);
+  // The leap: down, up and away; past the moon; and back with a bump.
+  float up = t - 24.3f, down = t - 28.2f;
+  if (up > -0.4f && up < 0) cowY = 19;
+  if (up >= 0) cowY = 18 - (int)(up * 26 + up * up * 20), floating = true;
+  if (down > 0) { float u = min(down / 0.7f, 1.0f); cowY = roundf(lerpf(-18, 18, u * u)), floating = u < 1; if (down > 0.7f && down < 0.85f) cowY = 19; }
+
+  // ---- A light far away, darting about the sky ----
+  if (t > 1 && t < 4.4f) {
+    static const int8_t STOP[5][2] = {{34, 3}, {21, 5}, {12, 2}, {20, 12}, {36, 1}};
+    float s = (t - 1) / 0.85f; int i = min((int)s, 3);
+    float u = smooth01((s - i) * 1.7f);
+    int x = roundf(lerpf(STOP[i][0], STOP[i + 1][0], u)), y = roundf(lerpf(STOP[i][1], STOP[i + 1][1], u));
+    ufoArt(SAUCER_FAR, 4, x - 4, y);
+    for (int k = 0; k < 4; k++) blendPx(x - 3 + k * 2, y + 2, hsv((k + (int)(t * 8)) * 16384), 1);
+  }
+
+  // ---- The beam: a cone of light with rings climbing (or sinking) in it ----
+  int ucx = ux + 12;
+  if (beam > 0) {
+    for (int y = uy + 12; y < 29; y++) {
+      float half = 3 + (y - uy - 12) * 0.5f, ring = pmod(y + (t < 14 ? t * 7 : -t * 7), 5);
+      for (int x = ucx - 13; x <= ucx + 13; x++) {
+        float e = clamp01(half - fabsf(x - ucx) + 0.5f);
+        if (e <= 0) continue;
+        bool edge = half - fabsf(x - ucx) < 1;
+        blendPx(x, y, ring < 1 ? 0xC0FFD8 : 0x30FF98, e * beam * (ring < 1 ? 0.7f : edge ? 0.7f : 0.48f));
+      }
+    }
+    for (int i = 0; i < 9; i++) {                  // sparkles carried along
+      float u = pmod(t * (0.5f + 0.4f * fwHash(i + 1500)) + fwHash(i + 1520), 1);
+      if (t > 14) u = 1 - u;
+      float y = lerpf(28, uy + 12, u), half = 2 + (y - uy - 12) * 0.45f;
+      blendPx(roundf(ucx + (fwHash(i + 1540) * 2 - 1) * half), roundf(y), 0xFFFFFF, beam * 0.9f);
+    }
+  }
+
+  // ---- The cow ----
+  if (!aboard && cowY > -16) {
+    int clip = here && t > 7 && t < 21 ? uy + 11 : -99;   // hidden once inside the hatch
+    if (up >= 0 || floating) {}
+    else for (int x = 7; x < 21; x++) blendPx(x, 27, 0x0C3018, 0.5f);
+    bool graze = t < 5 && pmod(t, 2.4f) < 1.5f;
+    int hx = cowX + 10, hy = cowY - 4 + (graze ? 5 + ((int)(t * 4) & 1) : 0);
+    ufoArt(floating && (int)(t * 5) % 2 ? COW_BODY2 : COW_BODY, 9, cowX, cowY, clip);
+    ufoArt(COW_HEAD, 7, hx, hy, clip);
+    if (pmod(t + 1, 3.1f) < 0.15f) for (int k = 2; k <= 4; k += 2) if (hy + 2 >= clip) blendPx(hx + k, hy + 2, 0xE0C8C0, 1);  // blink
+    if (space) {                                   // the glass helmet and its antenna
+      for (int y = hy - 2; y <= hy + 8; y++)
+        for (int x = hx - 3; x <= hx + 9; x++) {
+          float d = sqrtf(sqf(x - hx - 3) + sqf(y - hy - 3));
+          if (y < clip || d > 5.5f) continue;
+          if (d > 4.5f) blendPx(x, y, 0x70E8FF, 0.9f);
+          else if (d > 3.6f && x < hx + 2 && y < hy + 2) blendPx(x, y, 0xFFFFFF, 0.8f);
+        }
+      if (hy - 3 >= clip) blendPx(hx + 3, hy - 3, 0xC0D0FF, 1);
+      bool lit = (int)(t * 4) % 2;
+      if (hy - 4 >= clip) { blendPx(hx + 3, hy - 4, lit ? 0x60FF40 : 0xFF4060, 1); if (lit) glow32(hx + 3, hy - 4, 3, 0x186010); }
+    }
+    if (up >= 0 && up < 1.2f || (down > 0 && down < 0.7f))  // a rainbow streak under the leap
+      for (int k = 0; k < 6; k++)
+        for (int y = cowY + 9; y < (down > 0 ? 0 : 27); y++) blendPx(cowX + 3 + k, y, hsv(k * 9500), 0.85f);
+    if (down > 0 && down < 0.7f)
+      for (int k = 0; k < 6; k++)
+        for (int y = 0; y < cowY; y++) blendPx(cowX + 3 + k, y, hsv(k * 9500), 0.85f);
+  }
+  if (down > 0.7f && down < 1.6f)                  // dust from the landing
+    for (int i = 0; i < 10; i++) {
+      float u = (down - 0.7f) / 0.9f, s = i < 5 ? -1 : 1;
+      aaDisc(13 + s * (5 + (4 + i % 5) * u * 1.6f), 27 - (i % 5) * u, 1.3f, 0xD0E8C0, 0.8f * (1 - u));
+    }
+
+  // ---- Over the moon, far away, trailing a rainbow ----
+  if (t > 25.3f && t < 28.2f) {
+    float p = (t - 25.3f) / 2.8f;
+    auto arc = [&](float u, int &x, int &y) { x = roundf(lerpf(-6, 38, u)), y = roundf(3 + 13 * sqf(u * 2 - 1)); };
+    int x, y;
+    for (float u = max(0.0f, p - 0.6f); u < p - 0.03f; u += 0.006f) {
+      arc(u, x, y);
+      for (int k = 0; k < 5; k++) blendPx(x, y - 1 + k, hsv(k * 11000), clamp01((u - p + 0.6f) * 4) * clamp01((28.2f - t) / 0.5f));
+    }
+    arc(p, x, y);
+    ufoArt(COW_FAR, 5, x - 3, y - 2);
+  }
+
+  // ---- The saucer: glass dome, pilot, polished hull and running lights ----
+  if (here) {
+    for (int y = 1; y < 6; y++)
+      for (int x = y == 1 ? 9 : 7; x <= (y == 1 ? 15 : 17); x++) blendPx(ux + x, uy + y, 0x3070C8, 0.75f);
+    ufoArt(ALIEN, 5, ux + (aboard ? 7 : 10), uy + 1);
+    if (aboard) ufoArt(COW_FACE, 5, ux + 13, uy + 1 + ((int)(t * 6) & 1), 0);
+    if (t > 20.4f && t < 22) blendPx(ux + 16, uy + 3 + ((int)(t * 6) & 1), 0x50F040, 1), blendPx(ux + 15, uy + 5, 0x50F040, 1);  // waving goodbye
+    ufoArt(SAUCER, 12, ux, uy);
+    blendPx(ux + 8, uy + 2, 0xFFFFFF, 0.8f), blendPx(ux + 7, uy + 3, 0xFFFFFF, 0.6f);
+    for (int x = 4; x < 11; x++) blendPx(ux + x, uy + 7, 0xFFFFFF, 0.9f);  // a highlight on the hull
+    int run = t * (aboard ? 16 : 5);
+    for (int k = 0; k < 6; k++) {                  // two-pixel lights round the rim
+      uint32_t c = hsv(((k + run) % 6) * 10922);
+      for (int j = 0; j < 4; j++) blendPx(ux + 1 + k * 4 + (k > 2) + j % 2, uy + 8 + j / 2, c, 1);
+    }
+    if (beam <= 0) for (int x = 10; x < 15; x++) blendPx(ux + x, uy + 11, 0x5058A0, 1);
+    else glow32(ucx, uy + 12, 6, 0x206040, beam);
+    if (aboard)                                    // something is going on in there
+      for (int i = 0; i < 6; i++) {
+        float a = i * 1.047f + t * 3, d = 5 + 5 * pmod(t * 1.5f + i * 0.37f, 1);
+        blendPx(roundf(ucx + 1.7f * d * fcos(a)), roundf(uy + 6 + d * fsin(a)), i & 1 ? 0xFFF060 : 0x80FFE0, 0.9f);
+      }
+  }
+  gammaAll();
+  storyFade(UFO_LEN);
+}
