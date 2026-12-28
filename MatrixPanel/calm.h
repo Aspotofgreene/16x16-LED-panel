@@ -4459,3 +4459,316 @@ void fxUfo32() {
   gammaAll();
   storyFade(UFO_LEN);
 }
+
+// ---- Cat & Mouse at full 32x32 detail: the mouse steals the cheese, the
+// pounce misses, a chase through the house ends in a ball of yarn, and the
+// two make friends by the fire. (One panel keeps the small version in
+// stories.h.) Sprites face right, mirror for left, and move by whole pixels.
+const float CAT_LEN = 36;
+const char *const KIT_HEAD[8] = {".O.....O.", ".OO...OO.", ".OPODOPO.", "OOOODOOOO", "OOOOOOOOO", "OOOOOOOOO", "OWWWPWWWO", ".WWWWWWW."};
+const char *const KIT_RUN_A[9] = {"T.............", "OT............", ".OOODOODOODOO.", "..OODOODOODOOO", "..OOOOOOOOOOOO", "..OOWWWWWWOOOO", ".OOO.......OOO", "OOO.........OO", "WW..........WW"};
+const char *const KIT_RUN_B[9] = {".T............", ".O............", ".OOODOODOODOO.", "..OODOODOODOOO", "..OOOOOOOOOOOO", "..OOOWWWWWOOOO", "...OOO..OOOO..", "....OOOOOO....", ".....WWWW....."};
+const char *const KIT_CROUCH[9] = {"T.............", "OT............", ".O.OODOODO....", ".OOODOODOODOO.", ".OOODOODOODOOO", ".OOOOOOOOOOOOO", ".OOOWWWWWWOOOO", ".OOO.....OOOO.", "..WWW....WWWW."};
+const char *const KIT_LOAF[7] = {"....OODOODO....", "..OOODOODOODO..", ".OOOODOODOODOO.", ".OOOOOOOOOOOOO.", "OOOOOOOOOOOOOOO", "ODODOOOOOOOOOOO", ".DODODOTWWOOWW."};
+const char *const KIT_SIT[8] = {"..OOWWWOO....", "..OWWWWWO....", ".OOWWWWWOO...", ".ODWWWWWDO..T", "OOOWWWWWOOO.O", "ODOWWWWWODO.O", "OOOOWWWOOOOOO", "OWWWOOOWWWOO."};
+const char *const MSE_A[7] = {".....GG....", "....GPPG...", "..GGGPPGG..", ".GGGGGGGKG.", "RGGGGGGGGGP", "R.GLLLLLGG.", "...R...R..."};
+const char *const MSE_B[7] = {".....GG....", "....GPPG...", "..GGGPPGG..", ".GGGGGGGKG.", "RGGGGGGGGGP", "R.GLLLLLGG.", ".R.......R."};
+const char *const MSE_NOD[7] = {"...........", ".....GG....", "..GGGPPG...", ".GGGGPPGG..", "RGGGGGGGKG.", "R.GLLLLGGGP", "...R...R..."};
+const char *const MSE_NAP[6] = {".....GG....", "....GPPG...", "..GGGPPGG..", ".GGGGGGGGG.", "GGGGGGGKKGP", "RRGLLLLLGG."};
+const char *const BIG_CHEESE[5] = {"....YY", "..YYYY", "YYYYHY", "YHYYYY", "YYYYYH"};
+const char *const HEART5[5] = {".X.X.", "XWXXX", "XXXXX", ".XXX.", "..X.."};
+const char *const ZED[3] = {"ZZ.", ".Z.", ".ZZ"};
+
+// Draws art; wide is the whole figure's width, so its parts mirror together.
+void kitArt(const char *const *art, int rows, int x, int y, bool left = false, int wide = 0, int at = 0) {
+  static const char KEY[] = "ODWPTGLRKYHXZ";
+  static const uint32_t PAL[] = {0xFF8C20, 0xC04808, 0xFFF4E0, 0xFF80A0, 0xFFF4E0, 0xB8C4F0, 0xF0F4FF, 0xF090B0, 0x100818, 0xFFD020, 0xD08800, 0xFF3060, 0xE0F0FF};
+  if (!wide) wide = strlen(art[0]);
+  for (int r = 0; r < rows; r++)
+    for (int c = 0; art[r][c]; c++) {
+      const char *k = strchr(KEY, art[r][c]);
+      if (k) blendPx(x + (left ? wide - 1 - c - at : c + at), y + r, PAL[k - KEY], 1);
+    }
+}
+enum KitEyes { KE_OPEN, KE_SHUT, KE_HUNT, KE_DIZZY, KE_SAD, KE_PEEK };
+void kitHead(int x, int y, bool left, KitEyes e, int wide = 9, int at = 0) {
+  kitArt(KIT_HEAD, 8, x, y, left, wide, at);
+  auto dot = [&](int c, int r, uint32_t col) { blendPx(x + (left ? wide - 1 - c - at : c + at), y + r, col, 1); };
+  const uint32_t G = 0x70F040, K = 0x180818;
+  for (int s = 0; s < 2; s++) {
+    int c = s ? 5 : 2;
+    KitEyes m = e == KE_PEEK ? (s ? KE_OPEN : KE_SHUT) : e;
+    if (m == KE_SHUT) dot(c, 5, K), dot(c + 1, 5, K);
+    else if (m == KE_DIZZY) dot(c, 4, 0xFFFFFF), dot(c + 1, 5, 0xFFFFFF), dot(c + 1, 4, K), dot(c, 5, K);
+    else {
+      dot(c, 4, m == KE_OPEN ? G : m == KE_SAD ? 0xFF8C20 : K), dot(c + 1, 4, m == KE_SAD ? 0xFF8C20 : K);
+      dot(c, 5, m == KE_SAD ? 0xFFFFFF : G), dot(c + 1, 5, K);
+    }
+  }
+}
+
+// The house wall and floor, seen from cam pixels along; falls: the picture's drop.
+void catHouse(int cam, float t, int falls) {
+  for (int x = 0; x < 32; x++) {
+    int wx = x + cam;
+    for (int y = 0; y < 32; y++) {
+      uint32_t c;
+      if (y < 24) {
+        c = wx % 6 < 3 ? 0x2C5490 : 0x264A82;
+        if (y % 6 == 2 && wx % 6 == 1) c = 0x4C78B4;
+      } else if (y < 26) c = y == 24 ? 0xD8C8E0 : 0x9084A8;
+      else c = y == 26 ? 0x40200C : (y - 27) % 2 && (wx + y * 7) % 14 == 0 ? 0x40200C : (y - 27) / 2 % 2 ? 0x74401C : 0x683818;
+      fb[y][x] = c;
+    }
+  }
+  auto box = [&](int x0, int y0, int x1, int y1, uint32_t c) {
+    for (int y = max(0, y0); y <= min(31, y1); y++)
+      for (int x = max(0, x0 - cam); x <= min(31, x1 - cam); x++) fb[y][x] = c;
+  };
+  for (int w : {18, 74}) {                         // windows with curtains; the moon outside
+    if (w - cam > 34 || w + 13 - cam < 0) continue;
+    box(w, 2, w + 12, 14, 0xF0E4D8), box(w + 1, 3, w + 11, 13, 0x101850);
+    aaDisc(w + 8.5f - cam, 6.5f, 2.2f, 0xFFF4C0);
+    box(w + 4, 5, w + 4, 5, 0xD0D8FF), box(w + 5, 11, w + 5, 11, 0xD0D8FF), box(w + 9, 11, w + 9, 11, 0xD0D8FF);
+    box(w + 6, 3, w + 6, 13, 0xF0E4D8), box(w + 1, 9, w + 11, 9, 0xF0E4D8);
+    for (int y = 2; y < 15; y++) { int d = y < 6 ? 2 : y < 9 ? 1 : 0; box(w - 1, y, w + d, y, 0xD83868), box(w + 12 - d, y, w + 13, y, 0xD83868); }
+    box(w - 2, 1, w + 14, 1, 0xFFC840);
+  }
+  {                                                // the picture by the mouse hole
+    int y = 4 + falls;
+    box(8, y, 15, y + 7, 0xFFC040), box(9, y + 1, 14, y + 6, 0x70C8FF);
+    box(9, y + 5, 14, y + 6, 0x40B050), box(12, y + 2, 13, y + 3, 0xFFF080), box(10, y + 4, 11, y + 4, 0x40B050);
+  }
+  for (int b : {40, 122}) {                        // bookcases
+    if (b - cam > 32 || b + 13 - cam < 0) continue;
+    box(b, 5, b + 12, 25, 0x8A4C20), box(b + 1, 6, b + 11, 24, 0x3A1C10);
+    for (int s = 0; s < 3; s++) {
+      for (int i = 0; i < 11; i++) {
+        float h = fwHash(b + s * 31 + i / 2 * 7);
+        if (h > 0.12f) box(b + 1 + i, 7 + s * 6 + (int)(h * 5) % 3, b + 1 + i, 11 + s * 6, hsv((uint32_t)(h * 196605), 200, i & 1 ? 200 : 255));
+      }
+      box(b, 12 + s * 6, b + 12, 12 + s * 6, 0xA86030);
+    }
+  }
+  for (int p : {58, 110}) {                        // tall plants
+    if (p - cam > 36 || p - cam < -5) continue;
+    for (int i = -2; i <= 2; i++) {
+      aaLine(p + 0.5f - cam, 20, p + 0.5f - cam + i * 2.2f, 9 + abs(i) * 2.2f, 0.7f, 0.9f, i & 1 ? 0x30A848 : 0x58D860);
+    }
+    box(p - 2, 20, p + 3, 21, 0xFF9060), box(p - 1, 22, p + 2, 26, 0xD86038);
+  }
+  if (cam > 60 && cam < 106) {                     // the grandfather clock
+    box(94, 3, 101, 25, 0x9A5420), box(93, 2, 102, 3, 0xC87838), box(95, 12, 100, 23, 0x3A1C10);
+    aaDisc(98 - cam, 7.5f, 3, 0xFFF4E0);
+    box(97, 6, 97, 7, 0x201020), box(98, 7, 99, 7, 0x201020);
+    int sw = roundf(1.6f * fsin(t * 5));
+    box(97, 13, 97, 17, 0xFFC840), box(97 + sw, 18, 98 + sw, 20, 0xFFD860);
+  }
+  if (cam > 105) {                                 // the fireplace
+    const int F = 154;
+    box(F, 6, F + 16, 25, 0xB84838);
+    for (int y = 8; y < 25; y++)
+      for (int x = F; x <= F + 16; x++)
+        if (y % 3 == 1 || (x + y / 3 * 2) % 5 == 0) box(x, y, x, y, 0x8A3028);
+    box(F - 1, 5, F + 17, 7, 0xF0E0D0);
+    box(F + 3, 11, F + 13, 24, 0x200808);
+    box(F + 2, 2, F + 3, 4, 0xFFF4E0), box(F + 13, 1, F + 14, 4, 0x60D0E0), box(F + 7, 2, F + 9, 4, 0xFFC840);
+    float cx = F + 8.5f - cam;
+    glow32(cx, 19, 15, 0x803008, 0.8f + 0.12f * fsin(t * 9) + 0.08f * fsin(t * 14));
+    for (int i = 0; i < 12; i++) {
+      float u = pmod(t * 1.1f + i * 0.381f, 1), x = cx + (i % 5 - 2) * 1.5f * (1 - u * 0.7f) + 0.5f * fsin(t * 6 + i);
+      aaDisc(x, 23 - u * 10, 1.6f * (1 - u) + 0.3f, u < 0.25f ? 0xFFF080 : u < 0.65f ? 0xFFA020 : 0xF04010, 0.9f * (1 - u * 0.6f));
+    }
+    box(F + 4, 23, F + 12, 24, 0x7A3C18);
+  }
+  if (cam < 7) {                                   // the mouse hole
+    static const uint8_t TOP[7] = {17, 17, 17, 18, 19, 21, 27};
+    for (int x = cam; x < 7; x++)
+      for (int y = TOP[x]; y < 27; y++) fb[y][x - cam] = y == TOP[x] || x == 5 ? 0xD8A060 : 0x080410;
+  }
+}
+
+void fxCat32() {
+  storyStart(CAT_LEN);
+  float t = storyT;
+  // The house slides past during the chase.
+  float a = constrain(t - 13.9f, 0.0f, 0.6f), d = constrain(t - 19.5f, 0.0f, 1.0f);
+  int cam = 20 * a * a + 24 * constrain(t - 14.5f, 0.0f, 5.0f) + 24 * d - 12 * d * d;
+  int falls = t < 8.9f ? 0 : min(14, (int)(sqf((t - 8.9f) * 6.5f)));
+  catHouse(cam, t, falls);
+  const int CATY = 21, MY = 22;                    // tops of the cat's body and of the mouse
+  auto shadow = [&](int x0, int x1, int y) { for (int x = x0; x <= x1; x++) blendPx(x, y, 0x180808, 0.5f); };
+  auto zeds = [&](int x, int y) {
+    for (int i = 0; i < 2; i++) {
+      float u = pmod(t * 0.45f + i * 0.5f, 1);
+      if (u < 0.85f) kitArt(ZED, 3, x + (int)(u * 4), y - (int)(u * 10));
+    }
+  };
+
+  // ---- Where the mouse is ----
+  int mx = -20, my = MY, eaten = 0;
+  bool mLeft = false, run = false, nod = false, carry = false, step = (int)(t * 12) & 1;
+  if (t < 1.6f) {}
+  else if (t < 3.6f) {                             // tiptoes out: go, stop, go
+    float u = (t - 1.6f) / 2;
+    mx = roundf(lerpf(-12, -3, u < 0.4f ? u * 1.25f : u < 0.6f ? 0.5f : 0.5f + (u - 0.6f) * 1.25f)), run = u < 0.4f || u > 0.6f, step = (int)(t * 6) & 1;
+  } else if (t < 7.2f) mx = -3, nod = (int)(t * 5) & 1, eaten = 0;
+  else if (t < 7.6f) mx = -3, my -= t < 7.4f ? 2 : 0;    // jumps at the sight of the cat
+  else if (t < 8.1f) mx = roundf(lerpf(-3, -18, (t - 7.6f) / 0.5f)), mLeft = run = carry = true;
+  else if (t < 10.4f) {}
+  else if (t < 12.9f) mx = roundf(lerpf(-12, -3, clamp01((t - 10.4f) * 3))), my -= t > 11 && t < 12.6f ? (int)(t * 7) & 1 : 0;
+  else if (t < 13.8f) mx = roundf(lerpf(-3, 20, (t - 12.9f) / 0.9f)), run = carry = true;
+  else if (t < 20) {
+    mx = 20 + (int)roundf(fsin(t * 2.3f)), run = carry = true;
+    float j = (t - 18.75f) / 0.75f;                // hops over the yarn
+    if (j > 0 && j < 1) my -= roundf(9 * 4 * j * (1 - j)), step = false;
+  } else if (t < 21) mx = 20 + (t - 20) * 24, run = carry = true;
+  else if (t < 23.2f) {}
+  else if (t < 24.4f) mx = roundf(lerpf(34, 20, (t - 23.2f) / 1.2f)), mLeft = run = carry = true;
+  else if (t < 29.6f) mx = 20, mLeft = true, carry = t < 25.2f, nod = t > 26.8f && t < 29 && ((int)(t * 5) & 1);
+  else if (t < 30.6f) {                            // a hop up onto the cat's back
+    float u = (t - 29.6f);
+    mx = roundf(lerpf(20, 1, u)), my = roundf(lerpf(22, 18, u) - 40 * u * (1 - u)), mLeft = true, run = true, step = true;
+  } else mx = 1, my = 18;
+
+  // ---- The cushion, the cheese on the floor, and the yarn ----
+  if (cam < 32) {
+    for (int x = 14; x < 32; x++)
+      for (int y = 28; y < 31; y++)
+        if (!(x == 14 && y != 29)) blendPx(x - cam, y, y == 28 ? 0x9060F0 : y == 29 ? 0x7044D0 : 0x4C2C98, 1);
+  }
+  if (t < 7.6f) kitArt(BIG_CHEESE, 5, 8, 24);
+  int yarn = 143 - cam;
+  if (t < 19.5f && yarn < 38) {
+    aaDisc(yarn, 27, 3, 0xFF50B0);
+    aaLine(yarn - 2, 26, yarn + 1, 29, 0.3f, 0.3f, 0xFFA8E0), aaLine(yarn - 1, 24.8f, yarn + 2, 27.6f, 0.3f, 0.3f, 0xFFA8E0);
+    for (int x = 3; x < 9; x++) blendPx(yarn + x, 29, 0xFF50B0, 1);
+  }
+  // Mouse eyes blinking in the dark hole.
+  if (t > 0.3f && t < 1.6f && !(t > 0.9f && t < 1.05f)) blendPx(1, 22, 0xFFFFFF, 1), blendPx(3, 22, 0xFFFFFF, 1);
+
+  auto drawMouse = [&]() {
+    if (mx < -12 || mx > 31) return;
+    if (t < 29.6f) shadow(max(0, mx + 1), mx + 9, 29);
+    if (t > 30.6f) kitArt(MSE_NAP, 6, mx, my);
+    else kitArt(nod ? MSE_NOD : run && step ? MSE_B : MSE_A, 7, mx, my, mLeft);
+    if (carry) kitArt(BIG_CHEESE, 5, mx + (mLeft ? 1 : 4), my - 5, mLeft);
+    if (t > 11 && t < 12.7f && ((int)(t * 3) & 1)) blendPx(mx + 10, my + 5, 0xFF2050, 1), blendPx(mx + 10, my + 6, 0xFF2050, 1);  // tongue out
+  };
+  bool behind = t > 12.9f && t < 14;               // slips past behind the cat
+  if (behind) drawMouse();
+
+  // ---- The cat ----
+  if (t < 5) {                                     // asleep, one eye opening
+    int br = fsin(t * 2.2f) > 0 ? 1 : 0;
+    kitArt(KIT_LOAF, 7, 14, CATY + 1, true, 18, 0);
+    kitHead(14, CATY - 1 + br, true, t > 4.2f ? KE_PEEK : KE_SHUT, 18, 9);
+    if (t < 4) zeds(20, 16);
+  } else if (t < 7.7f) {                           // crouches and wiggles
+    int wig = t > 5.8f ? (int)(t * 8) & 1 : 0;
+    kitArt(KIT_CROUCH, 9, 13 + wig, CATY, true, 19, 0);
+    kitHead(13, CATY - 3 + (t > 5.8f ? 2 : 0), true, KE_HUNT, 19, 10);
+  } else if (t < 8.3f) {                           // the pounce
+    float u = (t - 7.7f) / 0.6f;
+    int x = roundf(lerpf(13, 0, u)), y = CATY - (int)roundf(28 * u * (1 - u));
+    shadow(max(0, x + 3), x + 15, 30);
+    kitArt(KIT_RUN_A, 9, x, y, true, 19, 0), kitHead(x, y - 3, true, KE_HUNT, 19, 10);
+  } else if (t < 13.7f) {                          // sees stars, then gets cross
+    float u = clamp01((t - 8.3f) / 0.5f);
+    int x = roundf(lerpf(3, 14, u)), y = CATY + 1 - (int)roundf(16 * u * (1 - u));
+    bool dizzy = t < 11.6f;
+    shadow(x, x + 11, 30);
+    kitArt(KIT_SIT, 8, x, y);
+    kitHead(x + 1 + (dizzy && u >= 1 ? (int)roundf(fsin(t * 5)) : 0), y - 7, true, dizzy ? KE_DIZZY : KE_HUNT);
+    if (dizzy)
+      for (int i = 0; i < 4; i++) {
+        float g = t * 4.5f + i * 1.571f;
+        int sx = roundf(x + 5 + 7 * fcos(g)), sy = roundf(y - 8 + 1.8f * fsin(g));
+        blendPx(sx, sy, 0xFFF060, 1);
+        if (i & 1) blendPx(sx - 1, sy, 0xFFC020, 0.8f), blendPx(sx + 1, sy, 0xFFC020, 0.8f), blendPx(sx, sy - 1, 0xFFC020, 0.8f), blendPx(sx, sy + 1, 0xFFC020, 0.8f);
+      }
+    else if (t < 12.9f) blendPx(x + 11, y - 7, 0xFF3020, 1), blendPx(x + 12, y - 8, 0xFF3020, 1), blendPx(x + 11, y - 9, 0xFF3020, 1);  // cross
+  } else if (t < 19.5f) {                          // the chase
+    int x = roundf(lerpf(12, 0, smooth01((t - 13.7f) / 0.8f)) - 1 + 1.5f * fsin(t * 1.7f));
+    bool st = (int)(t * 7) & 1;
+    int y = CATY - (st ? 1 : 0);
+    shadow(max(0, x + 1), x + 14, 30);
+    kitArt(st ? KIT_RUN_A : KIT_RUN_B, 9, x, y, false, 19, 0), kitHead(x, y - 3, false, KE_HUNT, 19, 10);
+    for (int i = 0; i < 4; i++) {                  // dust from its paws
+      float u = pmod(t * 2.2f + i * 0.25f, 1);
+      aaDisc(x + 2 - 7 * u, 29.5f - 2.5f * u, 0.8f + 0.8f * u, 0xE0D0C0, 0.6f * (1 - u));
+    }
+  } else if (t > 20.7f && t < 29) {                // sits in a tangle; then shares the cheese
+    bool sad = t < 25.6f, munch = t > 26.8f && t < 28.8f;
+    shadow(1, 12, 30);
+    kitArt(KIT_SIT, 8, 1, CATY + 1);
+    kitHead(2, CATY - 6 + (sad ? 1 : 0) + (munch ? (int)(t * 5) & 1 : 0), false, sad ? KE_SAD : t < 26.6f ? KE_OPEN : KE_SHUT);
+    float w = clamp01((26.4f - t) * 2);            // the yarn round it, and an end trailing off
+    if (w > 0) {
+      for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 11; x++)
+          if (KIT_SIT[y][x] != '.' && (x + y * 2) % 6 < 2 && y != 7) blendPx(1 + x, CATY + 1 + y, x & 1 ? 0xFF50B0 : 0xFF80D0, w);
+      for (int k = 0; k < 6; k++) blendPx(3 + k, CATY - 5 - (k == 0 || k == 5 ? 0 : 1), 0xFF50B0, w);
+      for (int k = 0; k < 6; k++) blendPx(13 + k, 29 - (k / 2 & 1), 0xFF50B0, w);
+    }
+    if (t > 21.5f && t < 25) {                     // a tear
+      float u = pmod(t * 0.8f, 1);
+      blendPx(10, CATY + 1 + (int)(u * 5), 0x80D8FF, 1 - u * u);
+    }
+  } else if (t >= 29) {                            // curls up, purring
+    int br = fsin(t * 2) > 0 ? 1 : 0;
+    shadow(1, 19, 30);
+    kitArt(KIT_LOAF, 7, 1, CATY + 2);
+    kitHead(10, CATY - 0 + br, false, KE_SHUT);
+    if (t > 31.4f) zeds(19, 17);
+  }
+  // The tumble: a rolling cloud of fur, paws and yarn.
+  if (t >= 19.4f && t < 21) {
+    float u = (t - 19.4f) / 1.6f, k = u < 0.7f ? 1 : (1 - u) / 0.3f, cx = lerpf(13, 7, smooth01(u)), cy = 22;
+    for (int i = 0; i < 9; i++) {
+      float g = i * 0.698f + t * 7;
+      aaDisc(cx + 6 * fcos(g), cy + 4.5f * fsin(g), 3.4f, i & 1 ? 0xF4ECF0 : 0xD0C8D8, k);
+    }
+    aaDisc(cx, cy, 5, 0xF4ECF0, k);
+    for (int i = 0; i < 14; i++) {                 // a swirl inside it
+      float g = i * 0.42f + t * 10, r = 0.5f + i * 0.42f;
+      aaDisc(cx + r * fcos(g), cy + r * 0.85f * fsin(g), 0.7f, 0x9088B0, k * 0.9f);
+    }
+    for (int i = 0; i < 5; i++) {
+      float g = i * 1.257f + t * 9;
+      int x = roundf(cx + 9 * fcos(g)), y = roundf(cy + 7 * fsin(g));
+      uint32_t c = i % 3 == 0 ? 0xFF8C20 : i % 3 == 1 ? 0xFF50B0 : 0xFFE040;
+      blendPx(x, y, c, k), blendPx(x + 1, y, c, k), blendPx(x, y + 1, c, k), blendPx(x + 1, y + 1, c, k);
+    }
+  }
+
+  if (!behind) drawMouse();
+  // The cheese is broken in two, half each, and nibbled away.
+  if (t > 25.2f && t < 28.9f) {
+    int bites = constrain((int)((t - 26.8f) * 2), 0, 3), slide = 4 * smooth01((t - 25.6f) / 0.6f);
+    for (int r = 0; r < 5; r++)
+      for (int c = 0; c < 6; c++) {
+        char k = BIG_CHEESE[r][c];
+        bool half = c >= 3;
+        if (k == '.' || (half ? c >= 6 - bites : c < bites)) continue;
+        blendPx((half ? 15 : 14 - slide + 1) + c, 25 + r, k == 'Y' ? 0xFFD020 : 0xD08800, 1);
+      }
+  }
+  if (t > 7 && t < 7.6f)                           // "!"
+    for (int y = 11; y < 18; y++) if (y != 16) blendPx(4, y, 0xFF3020, 1), blendPx(5, y, 0xFF3020, 1);
+  for (float h0 : {26.4f, 27.6f, 31.2f, 32.4f, 33.4f}) {  // hearts
+    float u = (t - h0) / 1.8f;
+    if (u > 0 && u < 1) kitArt(HEART5, 5, 12 + (int)roundf(1.4f * fsin(u * 7)), 15 - (int)(u * 14));
+  }
+  // The bump against the wall.
+  if (t > 8.25f && t < 8.65f) {
+    float u = (t - 8.25f) / 0.4f;
+    for (int i = 0; i < 8; i++) {
+      float g = i * 0.785f, r = 3 + 8 * u;
+      aaLine(3 + r * 0.6f * fcos(g), 18 + r * 0.6f * fsin(g), 3 + r * fcos(g), 18 + r * fsin(g), 0.5f, 0.4f, i & 1 ? 0xFFF060 : 0xFFFFFF, 1 - u);
+    }
+    fbShift(0, (int)(t * 25) & 1);
+  }
+  gammaAll();
+  storyFade(CAT_LEN);
+}

@@ -561,7 +561,9 @@ void drawCheese(float x, float y, int eaten) {
 }
 
 void fbShift(int sx, int sy);
+void fxCat32();  // the full-detail version, in calm.h
 void fxCat() {
+  if (W == 32) return fxCat32();
   const float LEN = 22;
   storyStart(LEN);
   float t = storyT;
