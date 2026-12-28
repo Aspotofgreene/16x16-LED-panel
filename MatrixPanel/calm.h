@@ -4772,3 +4772,277 @@ void fxCat32() {
   gammaAll();
   storyFade(CAT_LEN);
 }
+
+// ---- Tube Slide: down a long twisting playground slide, seen through the
+// rider's own eyes. Striped, spiral, see-through, neon and rainbow stretches,
+// then out into the sunshine and a splash into the ball pit.
+// Lengths are in tube radii; the tube's walls are found along each pixel's ray.
+#pragma GCC push_options
+#pragma GCC optimize("O3", "fast-math")
+inline float sldMod(float a, float m) { float k = a / m; return a - m * (int)k; }  // for a >= 0
+inline uint32_t sldMix(uint32_t a, uint32_t b, float f) {
+  int k = f <= 0 ? 0 : f >= 1 ? 256 : (int)(f * 256);
+  uint32_t rb = a & 0xFF00FF, g = a & 0xFF00;
+  return ((rb + ((((b & 0xFF00FF) - rb) * k) >> 8)) & 0xFF00FF) | ((g + ((((b & 0xFF00) - g) * k) >> 8)) & 0xFF00);
+}
+inline float sldAngle(float x, float y) {          // atan2(x, y), near enough
+  float ax = fabsf(x), ay = fabsf(y), hi = ax > ay ? ax : ay, lo = ax > ay ? ay : ax, k = lo / (hi + 1e-6f);
+  float g = k * (1.0584f - 0.273f * k);
+  if (ax > ay) g = 1.5708f - g;
+  if (y < 0) g = 3.14159f - g;
+  return x < 0 ? -g : g;
+}
+const float SLD_LEN = 36, SLD_GO = 2.4f, SLD_RIDE = 26, SLD_F = 0.72f;
+// Where the tube bends: from, to, right(+)/left(-), up(+)/down(-).
+const float SLD_TURN[][4] = {{5, 15, -0.26f, -0.02f}, {17, 27, 0.30f, 0}, {30, 37, -0.08f, -0.26f}, {39, 58, 0.31f, -0.05f}, {61, 69, -0.33f, 0},
+                             {71, 78, 0.34f, 0.04f}, {80, 87, -0.34f, 0}, {90, 97, 0.05f, -0.30f}, {98, 104, 0, 0.24f}, {123, 132, 0.33f, -0.04f}, {134, 143, -0.32f, 0}};
+void slideBend(float s, float &kx, float &ky) {
+  kx = ky = 0;
+  for (auto &b : SLD_TURN) {
+    if (s < b[0] || s > b[1] + 2) continue;
+    float e = smooth01((s - b[0]) * 0.5f) * smooth01((b[1] + 2 - s) * 0.5f);
+    kx += b[2] * e, ky += b[3] * e;
+  }
+  if (s > 105 && s < 122) {                        // the corkscrew
+    float e = smooth01((s - 105) * 0.5f) * smooth01((122 - s) * 0.5f), g = (s - 105) * 0.55f;
+    kx += 0.32f * e * fcos(g), ky += 0.28f * e * fsin(g);
+  }
+}
+// How far down the slide we are, t seconds after pushing off.
+float slideAt(float t) {
+  float s = t < 2 ? 1.5f * t * t : 6 + 6 * (t - 2);
+  return s + 1.8f * (1 - fcos(max(0.0f, t - 1) * 0.72f));
+}
+// The park outside, in the direction dx, dy (0 is the horizon).
+uint32_t slidePark(float dx, float dy) {
+  float tree = 0.10f + 0.05f * fsin(dx * 7) + 0.03f * fsin(dx * 17 + 1);
+  if (dy < tree) {
+    if (dy < -0.04f) return sldMix(0x70E050, 0x30A838, clamp01(-dy * 2));
+    return fsin(dx * 23) + fsin(dy * 60 + dx * 9) > 0.3f ? 0x30B048 : 0x188038;
+  }
+  if (dy < 0.02f) dy = 0.02f;
+  float cloud = fsin(dx * 3.1f + 1) + fsin(dx * 6.7f + dy * 5) * 0.6f + fsin(dy * 8 - dx * 1.3f + 4);
+  uint32_t c = sldMix(0x90DCFF, 0x2878F0, clamp01(dy * 1.1f));
+  float sun = sqrtf(sqf(dx - 0.55f) + sqf(dy - 0.72f));
+  if (sun < 0.42f) c = sldMix(0xFFF8A0, c, clamp01((sun - 0.16f) * 4.5f));
+  return sldMix(c, 0xFFFFFF, clamp01((cloud - 1.0f) * 2.2f) * clamp01(dy * 4));
+}
+// The tube's wall at sw along it and angle a round it (0 the top). py: height
+// in the tube; z: how far ahead; dx, dy: the way we are looking.
+uint32_t slideWall(float sw, float a, float py, float z, float dx, float dy, float t, float end) {
+  float sharp = clamp01(1.25f - z / 9), lit = 0.8f + 0.2f * py, side = fabsf(a);
+  uint32_t c, deep;
+  bool glows = false;
+  float p = sldMod(sw, 2.5f), seam = clamp01((0.16f + z * 0.02f - min(p, 2.5f - p)) * 9) * sharp;
+  bool odd = (int)(sw / 2.5f) & 1;
+  if (sw < 30) {                                   // red and orange, with portholes
+    c = sldMix(0xFF7018, odd ? 0xFF2818 : 0xFFA820, sharp), deep = 0x601008;
+    c = sldMix(c, 0xFFF0C0, seam);
+  } else if (sw < 60) {                            // a barber's pole of yellow and teal
+    float g = sldMod(a * 0.31831f + sw * 0.2f + 1, 1);
+    float k = clamp01((0.25f - fabsf(g - 0.5f)) * 9 + 0.5f);
+    c = sldMix(sldMix(0xFFD020, 0x10B8A0, 0.5f), sldMix(0xFFD820, 0x08A8A0, k), sharp), deep = 0x084038;
+  } else if (sw < 90) {                            // see-through, with white ribs
+    c = sldMix(slidePark(dx * 0.9f + sw * 0.012f, dy), 0x40E0FF, 0.22f), deep = 0x3078C0;
+    if (side > 0.5f && side < 0.75f) c = sldMix(c, 0xFFFFFF, 0.55f * sharp);  // glints
+    c = sldMix(c, 0xFFFFFF, seam), lit = 0.85f + 0.15f * py;
+    if (side > 2.7f) c = sldMix(c, 0x2098E0, 0.6f);
+  } else if (sw < 120) {                           // dark, with neon hoops and stars
+    float r = sldMod(sw, 2.0f), h = fabsf(r - 1);
+    uint32_t neon = hsv((uint32_t)((int)(sw / 2) * 9000 + (int)(t * 9000)));
+    c = sldMix(0x140838, neon, max(clamp01((0.24f + z * 0.02f - h) * 9), 0.35f * clamp01(1 - h * 1.4f)));
+    deep = 0x100828, lit = 1, glows = true;
+    int cu = sw * 2.5f, cv = a * 3.2f + 20;
+    if (h > 0.4f && fwHash(cu * 31 + cv * 7 + 2000) > 0.9f) c = sldMix(c, 0xFFFFFF, sharp * clamp01((z - 1.4f) * 0.7f));
+  } else {                                         // a rainbow
+    c = hsv((uint32_t)((int)(sw / 1.25f) * 5461), 235), deep = 0x601070;
+    if (sldMod(sw, 1.25f) < 0.14f) c = sldMix(c, 0xFFFFFF, 0.7f * sharp);
+  }
+  if (sw < 30 || sw >= 120) {                      // round windows on both sides
+    float ds = sldMod(sw, 5) - 2.5f, da = side - 1.15f, r = sqrtf(ds * ds + da * da);
+    if (r < 0.72f) c = r < 0.5f ? slidePark(dx + sw * 0.05f, 0.25f + py * 0.5f) : 0xFFFFFF, lit = max(lit, 0.9f);
+  }
+  if (!glows && side < 0.16f && sw >= 30) c = sldMix(c, 0xFFFFFF, 0.45f * sharp);  // light along the top
+  float k = lit / (1 + 0.012f * z * z);
+  c = sldMix(deep, c, clamp01(k));
+  float out = end - sw;                            // daylight pours in at the end
+  if (out < 10) c = sldMix(c, 0xFFF8D8, 0.75f * sqf(1 - max(0.0f, out) / 10));
+  return c;
+}
+
+void fxSlide() {
+  static float roll, sway;
+  if (storyStart(SLD_LEN)) roll = sway = 0;
+  float t = storyT, dt = sdt(), q = W / 32.0f, ride = t - SLD_GO;
+  const float END = slideAt(SLD_RIDE), OUT = SLD_GO + SLD_RIDE, LAND = OUT + 1.1f;
+  float s = ride < 0 ? lerpf(-3.4f, -1.5f, smooth01(t / 2.2f)) : ride < 0.7f ? lerpf(-1.5f, slideAt(0.7f), sqf(ride / 0.7f)) : slideAt(ride);
+  float kx = 0, ky = 0;
+  if (s > 0 && t < OUT) slideBend(s + 0.6f, kx, ky);
+  // Turns throw the rider up the outside wall.
+  float push = ride > 1 ? 1 : 0;
+  roll += (constrain(-kx * 3.4f, -1.0f, 1.0f) * push - roll) * min(1.0f, dt * 4.5f);
+  sway += (constrain(-kx * 9, -2.4f, 2.4f) - sway) * min(1.0f, dt * 6);
+
+  // ---- Outside: the sky and park, and the ball pit or the platform ----
+  bool tube = t < OUT + 0.02f, outside = t > OUT - 3;
+  float drop = clamp01((t - OUT) / (LAND - OUT));
+  // Out of the end: up a little, then down into the balls.
+  float eye = t < SLD_GO + 2 ? 0.05f : t < OUT ? 0.18f : 0.18f + 0.5f * drop * (1 - drop) - 0.28f * drop * drop;
+  if (t < LAND + 0.1f && t > LAND) eye -= 0.05f;
+  if (t < SLD_GO + 2 || outside) {
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) fb[y][x] = slidePark(((x + 0.5f) / q - 16) / 16, (13 - (y + 0.5f) / q) / 16 + eye);
+    float hy = 13 + eye * 16;                      // the horizon's row
+    if (!outside) {
+      for (int y = 21 * q; y < H; y++)             // the platform's boards
+        for (int x = 0; x < W; x++) fb[y][x] = (int)(y / q) == 21 ? 0xFFD040 : (int)(x / q) % 6 == 2 ? 0x8040C8 : 0xA860F0;
+    } else {
+      static const uint32_t BALL[6] = {0xFF2828, 0xFFD018, 0x2080FF, 0x30D048, 0xFF50B0, 0xFF8818};
+      for (int r = 0; r < 8; r++) {                // rows of balls, nearer and bigger
+        float u = r / 7.0f, size = 1.15f + 2.4f * u * u, y = hy + 2 + (30 - hy) * powf(u, 1.35f);
+        for (int i = -1; i * size * 1.75f < 34; i++) {
+          float bob = t > LAND ? fsin(t * 14 + i + r) * 0.8f * clamp01(1 - (t - LAND) * 0.8f) : 0;
+          float bx = (i + (r & 1) * 0.5f) * size * 1.75f, by = y + bob;
+          uint32_t c = BALL[(int)(fwHash(r * 41 + i * 7 + 2100) * 5.99f)];
+          aaDisc(bx * q, by * q, size * q, scale(c, 175, 165, 190));
+          aaDisc((bx - size * 0.1f) * q, (by - size * 0.14f) * q, size * 0.84f * q, c);
+          if (size > 1.2f) aaDisc((bx - size * 0.35f) * q, (by - size * 0.4f) * q, size * 0.24f * q, 0xFFFFFF, 0.85f);
+        }
+      }
+    }
+  }
+
+  // ---- The tube ----
+  if (tube) {
+    const int N = 30;
+    static float zs[N], ox[N], oy[N];              // the tube's middle at each distance ahead
+    float hx = 0, hy = 0, x = 0, y = 0, z = 0, ahead = END - s;
+    for (int i = 0; i < N; i++) {
+      float to = 0.34f * powf(1.14f, i);
+      if (to > ahead) to = max(ahead, 0.01f);
+      int n = 1 + (to - z) / 0.35f;
+      float ds = (to - z) / n;
+      for (int j = 0; j < n; j++) {
+        float bx, by;
+        slideBend(s + z, bx, by);
+        hx += bx * ds, hy += by * ds, x += hx * ds, y += hy * ds, z += ds;
+      }
+      zs[i] = to, ox[i] = x, oy[i] = y;
+    }
+    float cr = fcos(roll), sr = fsin(roll), camX = 0.32f * sr, camY = -0.32f * cr;
+    float in = -s;                                 // how far off the way in still is
+    float safe[N];                                 // rays flatter than this can't have hit yet
+    for (int i = 0; i < N; i++) {
+      safe[i] = (0.99f - sqrtf(sqf(camX - ox[i]) + sqf(camY - oy[i]))) / zs[i];
+      if (i && safe[i] > safe[i - 1]) safe[i] = safe[i - 1];
+    }
+    const uint32_t NONE = 0xFF000000;              // nothing of the tube here
+    auto look = [&](float sx, float sy) -> uint32_t {
+      float u = (sx / q - 16) * (0.0625f / SLD_F), v = (14 - sy / q) * (0.0625f / SLD_F);
+      float dx = u * cr - v * sr, dy = u * sr + v * cr, X = camX, Y = camY, was = 0, wasZ = 0;
+      int i = 0;
+      if (in > 0) {                                // still outside: through the way in, or not?
+        X += dx * in, Y += dy * in, wasZ = in, was = X * X + Y * Y;
+        if (was > 1.9f) return NONE;
+        if (was > 1) return was > 1.7f || was < 1.12f ? 0xFFFFFF : 0x2060FF;
+        while (i < N && zs[i] <= in) i++;
+      } else {
+        float d = sqrtf(dx * dx + dy * dy);
+        while (i < N && d < safe[i]) i++;
+        if (i) {
+          wasZ = zs[i - 1], X = camX + dx * wasZ - ox[i - 1], Y = camY + dy * wasZ - oy[i - 1], was = X * X + Y * Y;
+        }
+      }
+      for (; i < N; i++) {
+        float ax = camX + dx * zs[i] - ox[i], ay = camY + dy * zs[i] - oy[i], r2 = ax * ax + ay * ay;
+        if (r2 >= 1) {
+          float f = clamp01((1 - was) / (r2 - was + 1e-5f));
+          X += (ax - X) * f, Y += (ay - Y) * f, wasZ += (zs[i] - wasZ) * f;
+          break;
+        }
+        X = ax, Y = ay, was = r2, wasZ = zs[i];
+      }
+      if (i == N && ahead <= zs[N - 1] + 0.01f) return NONE;  // out of the far end
+      return slideWall(max(0.0f, s + wasZ), sldAngle(X, Y), Y, wasZ, dx, dy, t, END);
+    };
+    static uint32_t first[MAXN][MAXN];
+    for (int py = 0; py < H; py++)
+      for (int px = 0; px < W; px++) first[py][px] = look(px + 0.5f, py + 0.5f);
+    auto differ = [](uint32_t a, uint32_t b) {
+      if (a == b) return false;
+      if ((a ^ b) >> 24) return true;
+      return abs((int)(a >> 16 & 255) - (int)(b >> 16 & 255)) + abs((int)(a >> 8 & 255) - (int)(b >> 8 & 255)) + abs((int)(a & 255) - (int)(b & 255)) > 110;
+    };
+    for (int py = 0; py < H; py++)
+      for (int px = 0; px < W; px++) {
+        uint32_t c = first[py][px];
+        bool edge = (px && differ(c, first[py][px - 1])) || (px < W - 1 && differ(c, first[py][px + 1])) || (py && differ(c, first[py - 1][px])) || (py < H - 1 && differ(c, first[py + 1][px]));
+        if (!edge) {
+          if (c != NONE) fb[py][px] = c;
+          continue;
+        }
+        int R = 0, G = 0, B = 0, hit = 0;
+        for (int k = 0; k < 4; k++) {
+          c = look(px + 0.25f + 0.5f * (k & 1), py + 0.25f + 0.5f * (k >> 1));
+          if (c != NONE) R += c >> 16, G += c >> 8 & 255, B += c & 255, hit++;
+        }
+        if (hit) blendPx(px, py, rgb(R / hit, G / hit, B / hit), hit * 0.25f);
+      }
+    // Speed lines, flying out from the way ahead.
+    if (ride > 2 && s < END - 6)
+      for (int i = 0; i < 6; i++) {
+        float ph = t * 2.1f + i * 0.167f, u = ph - floorf(ph), g = fwHash(i * 17 + (int)floorf(ph) * 5 + 2200) * 6.283f, r = 5 + 17 * u * u;
+        aaLine(16 + r * fcos(g), 13 + r * fsin(g), 16 + (r + 2 + 3 * u) * fcos(g), 13 + (r + 2 + 3 * u) * fsin(g), 0.3f, 0.35f, 0xFFFFFF, 0.55f * u);
+      }
+  }
+
+  // ---- Our own feet, out in front ----
+  static const char *const SHOE[11] = {"...WWWW..", "..WLLLLW.", ".WLLLLLLW", ".WLLLLLLW", ".WDWWWWDW", "..LLLLLL.", "..DWWWWD.", "..LLLLLL.", "...SSSS..", "..JJJJJ..", ".JJJJJJJ."};
+  static const char KEY[] = "WLDSJ";
+  static const uint32_t PAL[] = {0xFFFFFF, 0xA0F020, 0x50A010, 0xFFFFFF, 0x3058D8};
+  for (int f = 0; f < 2; f++) {
+    float up = 0;
+    if (t < SLD_GO) up = t > 1.2f ? 0.9f * fsin(t * 9 + f * PI) : 0;             // a wriggle to push off
+    else if (t < OUT) up = 0.7f * fsin(t * 7.3f + f * 2) + (ky < -0.12f ? 2 : 0);  // feet fly up on the drops
+    else up = t < LAND ? 4 * fsin(PI * drop) : -4 * smooth01((t - LAND) * 3) + 1.6f * fabsf(fsin((t - LAND) * 5 + f * 1.57f)) * smooth01(t - LAND - 1);
+    int x0 = (f ? 17 : 6) + (int)roundf(sway), y0 = 21 - (int)roundf(up);
+    if (t > LAND) x0 += f ? 1 : -1;
+    if (q < 1) x0 &= ~1, y0 |= 1;                  // whole pixels on one panel
+    for (int py = 0; py < H; py++)
+      for (int px = 0; px < W; px++) {
+        int c = (int)(px / q) - x0, r = (int)(py / q) - y0;
+        if (r > 10 && r < 16) r = 10;
+        if (c < 0 || c > 8 || r < 0 || r > 10) continue;
+        const char *k = strchr(KEY, SHOE[r][f ? c : 8 - c]);
+        if (k && *k) fb[py][px] = PAL[k - KEY];
+      }
+  }
+
+  // ---- Splash: balls fly up past us, and some settle on our legs ----
+  if (t > LAND - 0.05f) {
+    static const uint32_t BALL[6] = {0xFF2828, 0xFFD018, 0x2080FF, 0x30D048, 0xFF50B0, 0xFF8818};
+    float e = t - LAND + 0.05f;
+    auto ball = [&](float x, float y, float r, int i) {
+      uint32_t c = BALL[i % 6];
+      aaDisc(x * q, y * q, r * q, scale(c, 175, 165, 190));
+      aaDisc((x - r * 0.1f) * q, (y - r * 0.14f) * q, r * 0.84f * q, c);
+      aaDisc((x - r * 0.35f) * q, (y - r * 0.4f) * q, r * 0.25f * q, 0xFFFFFF, 0.85f);
+    };
+    for (int i = 0; i < 7; i++) ball(i * 5.3f, 31.5f + 0.8f * fsin(e * 12 + i) * clamp01(1 - e * 0.7f) + 6 * clamp01(1 - e * 5), 3.1f, i * 5 + 1);
+    for (int i = 0; i < 26; i++) {
+      float et = e - 0.12f * fwHash(i + 2300) - (i > 15 ? 0.6f : 0), vy = 17 + 15 * fwHash(i + 2340);
+      if (et < 0) continue;
+      float y = 29 - vy * et + 9 * et * et, x = 16 + (fwHash(i + 2380) - 0.5f) * (18 + 20 * et);
+      if (y < 34) ball(x, y, 1.7f + 1.5f * fwHash(i + 2420), i);
+    }
+  }
+  // A flash of daylight on the way out.
+  if (t > OUT - 0.25f && t < OUT + 0.45f) {
+    float k = t < OUT ? (t - OUT + 0.25f) * 4 : 1 - (t - OUT) / 0.45f;
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) blendPx(x, y, 0xFFFFF0, 0.6f * k);
+  }
+  gammaAll();
+  storyFade(SLD_LEN);
+}
+#pragma GCC pop_options
