@@ -4794,7 +4794,7 @@ inline float sldAngle(float x, float y) {          // atan2(x, y), near enough
 }
 const float SLD_LEN = 36, SLD_GO = 2.4f, SLD_RIDE = 26, SLD_F = 0.72f;
 // Where the tube bends: from, to, right(+)/left(-), up(+)/down(-).
-const float SLD_TURN[][4] = {{5, 15, -0.26f, -0.02f}, {17, 27, 0.30f, 0}, {30, 37, -0.08f, -0.26f}, {39, 58, 0.31f, -0.05f}, {61, 69, -0.33f, 0},
+const float SLD_TURN[][4] = {{5, 15, -0.26f, -0.02f}, {17, 27, 0.30f, 0}, {30, 37, -0.08f, -0.26f}, {39, 47, 0.22f, -0.03f}, {48, 58, 0.25f, -0.05f}, {61, 69, -0.33f, 0},
                              {71, 78, 0.34f, 0.04f}, {80, 87, -0.34f, 0}, {90, 97, 0.05f, -0.30f}, {98, 104, 0, 0.24f}, {123, 132, 0.33f, -0.04f}, {134, 143, -0.32f, 0}};
 void slideBend(float s, float &kx, float &ky) {
   kx = ky = 0;
@@ -4838,10 +4838,11 @@ uint32_t slideWall(float sw, float a, float py, float z, float dx, float dy, flo
   if (sw < 30) {                                   // red and orange, with portholes
     c = sldMix(0xFF7018, odd ? 0xFF2818 : 0xFFA820, sharp), deep = 0x601008;
     c = sldMix(c, 0xFFF0C0, seam);
-  } else if (sw < 60) {                            // a barber's pole of yellow and teal
-    float g = sldMod(a * 0.31831f + sw * 0.2f + 1, 1);
-    float k = clamp01((0.25f - fabsf(g - 0.5f)) * 9 + 0.5f);
-    c = sldMix(sldMix(0xFFD020, 0x10B8A0, 0.5f), sldMix(0xFFD820, 0x08A8A0, k), sharp), deep = 0x084038;
+  } else if (sw < 60) {                            // teal hoops, with a yellow ribbon winding round
+    float g = sldMod(a * 0.159155f + sw * 0.09f + 1, 1), k = clamp01((0.13f - fabsf(g - 0.5f)) * 14 + 0.5f);
+    c = sldMix(0x14B0A8, odd ? 0x088890 : 0x28E0C8, sharp), deep = 0x02282C;
+    c = sldMix(c, odd ? 0xFFB810 : 0xFFE030, k * (0.4f + 0.6f * sharp));
+    c = sldMix(c, 0xF0FFF0, seam);
   } else if (sw < 90) {                            // see-through, with white ribs
     c = sldMix(slidePark(dx * 0.9f + sw * 0.012f, dy), 0x40E0FF, 0.22f), deep = 0x3078C0;
     if (side > 0.5f && side < 0.75f) c = sldMix(c, 0xFFFFFF, 0.55f * sharp);  // glints
@@ -4858,12 +4859,12 @@ uint32_t slideWall(float sw, float a, float py, float z, float dx, float dy, flo
     c = hsv((uint32_t)((int)(sw / 1.25f) * 5461), 235), deep = 0x601070;
     if (sldMod(sw, 1.25f) < 0.14f) c = sldMix(c, 0xFFFFFF, 0.7f * sharp);
   }
-  if (sw < 30 || sw >= 120) {                      // round windows on both sides
+  if (sw < 60 || sw >= 120) {                      // round windows on both sides
     float ds = sldMod(sw, 5) - 2.5f, da = side - 1.15f, r = sqrtf(ds * ds + da * da);
     if (r < 0.72f) c = r < 0.5f ? slidePark(dx + sw * 0.05f, 0.25f + py * 0.5f) : 0xFFFFFF, lit = max(lit, 0.9f);
   }
   if (!glows && side < 0.16f && sw >= 30) c = sldMix(c, 0xFFFFFF, 0.45f * sharp);  // light along the top
-  float k = lit / (1 + 0.012f * z * z);
+  float k = lit / (1 + (sw >= 30 && sw < 60 ? 0.035f : 0.012f) * z * z);
   c = sldMix(deep, c, clamp01(k));
   float out = end - sw;                            // daylight pours in at the end
   if (out < 10) c = sldMix(c, 0xFFF8D8, 0.75f * sqf(1 - max(0.0f, out) / 10));
